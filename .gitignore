@@ -10,8 +10,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -42,6 +42,24 @@ frontend/.env.development.local
 frontend/.env.test.local
 frontend/.env.production.local
 
+# Flutter & Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+mobile/.dart_tool/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/.packages
+mobile/.pub-cache/
+mobile/.pub/
+mobile/build/
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/app/build/
+
 # IDEs
 .vscode/
 .idea/
@@ -52,10 +70,41 @@ frontend/.env.production.local
 .DS_Store
 Thumbs.db
 
-# Database
+# Database & Local Testing
 *.sqlite3
 *.db
+pesaflow.db
+test_export.xlsx
+*.xlsx
+*.csv
 
 # Logs
 logs/
 *.log
+*.db-journal
+*.sqlite
+
+# Secrets & signing keys
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pem
+**/android/key.properties
+
+# Test & tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.tsbuildinfo
+
+# Flutter IDE modules
+*.iml
+
+# Local tool settings
+.claude/settings.local.json
+
+# Personal design notes
+redisign.docx

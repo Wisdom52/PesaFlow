@@ -1,134 +1,107 @@
-# Text Extractor
+# PesaFlow — Mobile Money Text Extractor & Financial Manager
 
-A powerful text extraction and analysis tool that uses local Ollama LLM to process business messages (M-Pesa transactions, product orders) and social media comments. Built with FastAPI, React, TypeScript, and PostgreSQL.
+**PesaFlow** is an offline-capable, privacy-first mobile money transaction extractor and financial analytics system designed for East African mobile financial services (Safaricom M-Pesa, Airtel Money, KCB Bank, Equity Bank, Co-op Bank, etc.).
 
-## Features
+It automatically reads incoming SMS messages from the device, filters out personal messages using a 3-layer security filter, extracts structured financial details (Transaction ID, Amount, Fee, Balance, Recipient, Sender, Date, Time), and visualizes the financial activity across dedicated mobile and web dashboards with one-tap Excel export.
 
-- 🤖 **AI-Powered Extraction**: Uses Ollama LLM to intelligently extract structured data from unstructured text
-- 💰 **M-Pesa Processing**: Extract transaction details from M-Pesa messages
-- 📦 **Order Management**: Parse product orders from text messages
-- 💬 **Sentiment Analysis**: Analyze social media comments
-- 🏷️ **Trigger Words**: Define custom trigger words to categorize and flag data
-- 📊 **Export to CSV**: Export all extracted data to spreadsheets
-- 🎨 **Modern UI**: Beautiful, responsive interface with premium design
+> 🔒 **100% Local & Deterministic:** No Ollama or external LLM dependencies. All parsing is handled instantly on-device using local regex and rule-based extractors, guaranteeing zero data leakage and full offline capability.
 
-## Prerequisites
+---
 
-- Python 3.8+
-- Node.js 16+
-- Docker & Docker Compose
-- Ollama (running locally)
+## 📱 Mobile App (Flutter)
 
-## Installation
+The mobile client is built natively with **Flutter** (Dart + Kotlin) and features:
 
-### 1. Start Ollama
+* **Real Device SMS Ingestion:** Direct integration with Android's `Telephony.Sms` content provider via native Kotlin `MethodChannel`.
+* **SMS Permission Controls:** Interactive permission management with an in-app toggle (**"Stop SMS Reading" ⇋ "Enable SMS Reading"**) and a direct shortcut to system Android App Details Settings.
+* **3-Layer Financial Privacy Filter:**
+  1. **Filter A (Approved Senders):** Matches verified financial sender names (`MPESA`, `SAFARICOM`, `AIRTEL`, `KCB`, `EQUITY`, `COOP`, `NCBA`, `ABSA`, `STANBIC`, etc.).
+  2. **Filter B (Financial Keywords):** Requires action verbs (`Sent`, `Received`, `Paid`, `Withdrawn`, `Bought`, `Balance`, `Debited`, `Credited`, `Confirmed`, `Paybill`).
+  3. **Filter C (Currency & Pattern Validation):** Validates currency markers (`KSh`, `KES`, `USD`) and numerical amounts. Personal texts, OTP codes, and family messages are discarded immediately.
+* **Excel Export (.xlsx / .csv):** One-tap export that saves the spreadsheet directly into the phone's **Downloads** folder (`MediaStore.Downloads`) and triggers Android's "Open With" dialog (Microsoft Excel, Google Sheets, Drive).
+* **Core Tabs:**
+  * **📊 Dashboard:** Total Net Flow, Total Received (Green), Total Sent (Red), transaction count, and recent transactions.
+  * **📋 Transactions:** Real-time search by contact, amount, or transaction ID, with provider filter chips (`All`, `M-Pesa`, `Airtel Money`, `Bank`) and detailed bottom sheet view.
+  * **🏦 Accounts:** Balances and flow breakdowns grouped by provider account.
+  * **📥 SMS Scanner:** Device SMS permission controls, scan status, Excel download, and manual message parsing.
 
-Make sure Ollama is running on your machine:
+---
 
-```bash
-ollama serve
-```
+## 💻 Web Frontend (React + Vite + TypeScript)
 
-Pull a model (e.g., llama3):
+* Responsive desktop & tablet dashboard built with React 18, Vite, and modern CSS.
+* Accessible from any device on your local network (`http://<PC-IP>:5173`).
+* Interactive transaction table, search, provider filters, batch ingestion, and multi-format exports (CSV, Excel, Word, PDF).
 
-```bash
-ollama pull llama3
-```
+---
 
-### 2. Start PostgreSQL
+## ⚙️ Backend API (FastAPI)
 
-```bash
-docker-compose up -d
-```
+* **Framework:** FastAPI with Python 3.8+
+* **Database:** SQLAlchemy supporting PostgreSQL (Docker) with automatic fallback to local SQLite (`pesaflow.db`) for effortless zero-config development.
+* **Extraction Service:** `parser_service.py` with multi-provider regex parsing for Safaricom M-Pesa, Airtel Money, and major banks.
+* **Report Generation:** Generates real `.xlsx` (OpenPyXL), `.docx` (python-docx), `.pdf` (ReportLab), and `.csv` reports.
 
-### 3. Setup Backend
+---
 
+## 🚀 Getting Started
+
+### 1. Prerequisites
+* Python 3.8+
+* Node.js 18+
+* Flutter SDK (3.40+)
+* Android Device with USB Debugging enabled (for mobile deployment)
+
+---
+
+### 2. Backend Setup
 ```bash
 cd backend
 pip install -r requirements.txt
+python run.py
 ```
+*API will run on `http://0.0.0.0:8000` (auto-creates database tables and listens across local network).*
 
-### 4. Setup Frontend
+---
 
+### 3. Web Frontend Setup
 ```bash
 cd frontend
 npm install
-```
-
-## Running the Application
-
-### Start Backend (Terminal 1)
-
-```bash
-cd backend
-# Option 1: Using run.py
-python run.py
-
-# Option 2: Using uvicorn directly
-python -m uvicorn main:app --reload --port 8000
-```
-
-The API will be available at `http://localhost:8000`
-
-### Start Frontend (Terminal 2)
-
-```bash
-cd frontend
 npm run dev
 ```
+*Web dashboard opens at `http://localhost:5173` (or `http://<your-ip>:5173` on mobile browsers).*
 
-The frontend will be available at `http://localhost:5173`
+---
 
-## Usage
-
-1. **Ingest Text**: Navigate to the "Ingest" page and paste your text (M-Pesa message, order, or comment)
-2. **View Data**: Check the "Data" page to see all extracted information
-3. **Export**: Click "Export to CSV" to download your data
-4. **Configure Triggers**: Go to "Settings" to define trigger words for your use case
-
-## Example Texts
-
-### M-Pesa Transaction
+### 4. Running the Flutter Mobile App on Device
+1. Connect your Android phone via USB cable and ensure **USB Debugging** is enabled.
+2. In the `mobile` folder:
+```bash
+cd mobile
+flutter run
 ```
-RK12ABC123 Confirmed. Ksh5,000.00 received from JOHN DOE 254712345678 on 01/12/2024 at 10:30 AM
-```
+3. The app compiles and installs directly onto your phone screen.
 
-### Product Order
-```
-New order from Jane Smith: 3x Widget A, 2x Widget B. Contact: 0722123456. Delivery to Nairobi CBD.
-```
+---
 
-### Social Media Comment
-```
-This product is amazing! Best purchase I've made this year. Highly recommend to everyone!
-```
+## 🔌 Core API Endpoints
 
-## Tech Stack
+| Endpoint | Method | Description |
+|---|---|---|
+| `/dashboard/summary` | `GET` | Financial summary (total received, sent, net flow, counts) |
+| `/transactions` | `GET` | Search and filter transactions (by provider, type, date) |
+| `/accounts` | `GET` | Balances and cash flows grouped by account/provider |
+| `/ingest` | `POST` | Ingest and parse a single SMS message |
+| `/ingest/batch` | `POST` | Ingest and parse a batch list of SMS messages |
+| `/filter` | `POST` | Test text against the 3-layer financial filter without saving |
+| `/export/excel` | `GET, HEAD` | Download formatted transactions Excel file (`.xlsx`) |
+| `/export/csv` | `GET, HEAD` | Download CSV spreadsheet |
+| `/export/pdf` | `GET, HEAD` | Download printable PDF financial report |
+| `/export/word` | `GET, HEAD` | Download formatted Word document (`.docx`) |
 
-- **Backend**: FastAPI, SQLAlchemy, PostgreSQL
-- **Frontend**: React, TypeScript, Vite
-- **AI**: Ollama (Local LLM)
-- **Database**: PostgreSQL (Docker)
-- **Styling**: Vanilla CSS
+---
 
-## API Endpoints
-
-- `POST /ingest` - Ingest and process text
-- `GET /data` - Retrieve all extracted data
-- `GET /export/csv` - Export data to CSV
-- `POST /trigger-words` - Create trigger word
-- `GET /trigger-words` - Get all trigger words
-- `DELETE /trigger-words/{id}` - Delete trigger word
-
-## Database Access
-
-Adminer is available at `http://localhost:8080` for database management:
-- System: PostgreSQL
-- Server: db
-- Username: user
-- Password: password
-- Database: text_extractor
-
-## License
+## 📄 License
 
 MIT

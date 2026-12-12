@@ -110,14 +110,6 @@ function DataView() {
         }, 2000);
     };
 
-    const handleExport = async () => {
-        try {
-            await api.exportCSV();
-        } catch (error) {
-            console.error('Failed to export:', error);
-            alert('Failed to export data');
-        }
-    };
 
     const filteredData = data;
 
