@@ -1,10 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent, AuthState;
 
-void main() {
+import 'account_screen.dart';
+import 'cloud_sync.dart';
+import 'excel_export.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await CloudSync.init();
   runApp(const PesaFlowApp());
 }
 
@@ -157,13 +165,29 @@ class FinancialMessageParser {
     return double.tryParse(cleaned) ?? 0.0;
   }
 
+  /// Splits 'JANE WANJIKU 0712345678' into name and phone. Masked numbers (0712***678) count as phones.
+  static (String, String?) _splitNameAndPhone(String party) {
+    final trimmed = party.trim();
+    final match = RegExp(r'(0[17][\dXx*]{8}|\+?254\d{9})$').firstMatch(trimmed);
+    if (match == null) return (trimmed, null);
+    return (trimmed.substring(0, match.start).trim(), match.group(1));
+  }
+
+  /// Recognises Safaricom's own wording, so an M-Pesa payment to a bank or to Airtel
+  /// is not mistaken for a message from that bank or from Airtel.
+  static bool _isMpesaMessage(String text) =>
+      RegExp(r'^\s*[A-Z0-9]{8,12}\s+[Cc][Oo][Nn][Ff][Ii][Rr][Mm][Ee][Dd]').hasMatch(text) ||
+      RegExp(r'new\s+m-pesa\s+balance', caseSensitive: false).hasMatch(text);
+
   static TransactionItem? parse(String text, {String? sender, DateTime? date}) {
     if (!isFinancialMessage(text, sender ?? '')) return null;
 
     final lower = text.toLowerCase();
     final lowerSender = (sender ?? '').toLowerCase();
 
-    if (lower.contains('airtel') || lowerSender.contains('airtel') || text.startsWith('Trans ID: AM')) {
+    if (_isMpesaMessage(text)) {
+      return _parseMpesa(text, date);
+    } else if (lower.contains('airtel') || lowerSender.contains('airtel') || text.startsWith('Trans ID: AM')) {
       return _parseAirtel(text, date);
     } else if (lower.contains('kcb') || lower.contains('equity') || lower.contains('coop') || lower.contains('a/c')) {
       return _parseBank(text, sender, date);
@@ -173,14 +197,11 @@ class FinancialMessageParser {
   }
 
   static TransactionItem _parseMpesa(String text, DateTime? fallbackDate) {
-    String? txId;
-    final idMatch = RegExp(r'\b([A-Z0-9]{8,12})\b(?:\s+Confirmed)?', caseSensitive: false).firstMatch(text);
-    if (idMatch != null) {
-      final cand = idMatch.group(1)!;
-      if (!['CONFIRMED', 'MPESA', 'SAFARICOM'].contains(cand.toUpperCase())) {
-        txId = cand;
-      }
-    }
+    // Normally "SGH7K2L9QP Confirmed". Otherwise require both letters and digits,
+    // so ordinary words and phone numbers are never mistaken for an ID.
+    final idMatch = RegExp(r'\b([A-Z0-9]{8,12})\s+[Cc][Oo][Nn][Ff][Ii][Rr][Mm][Ee][Dd]').firstMatch(text) ??
+        RegExp(r'\b(?=[A-Z]*\d)(?=\d*[A-Z])([A-Z0-9]{8,12})\b').firstMatch(text);
+    final String? txId = idMatch?.group(1);
 
     double? balance;
     final balMatch = RegExp(r'(?:New\s+M-PESA\s+balance\s+is|balance\s+is)\s+(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)', caseSensitive: false).firstMatch(text);
@@ -198,62 +219,9 @@ class FinancialMessageParser {
       timeStr = dtMatch.group(2)?.trim();
     }
 
-    // Send Money
-    final sendMatch = RegExp(r'(?:You\s+have\s+sent|sent)\s+(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+to\s+(.+?)\s+on\s+(\d{1,2}[\/\.-]\d{1,2}[\/\.-]\d{2,4})', caseSensitive: false).firstMatch(text);
-    if (sendMatch != null) {
-      final amt = _cleanAmount(sendMatch.group(1));
-      final rawTarget = sendMatch.group(2)!.trim();
-      final phoneMatch = RegExp(r'(07\d{8}|01\d{8}|\+?254\d{9}|07[Xx]{8})$').firstMatch(rawTarget);
-      final phone = phoneMatch?.group(1);
-      final recipient = phoneMatch != null ? rawTarget.substring(0, phoneMatch.start).trim() : rawTarget;
-
-      return TransactionItem(
-        id: DateTime.now().microsecondsSinceEpoch,
-        transactionId: txId,
-        provider: 'M-Pesa',
-        transactionType: 'Send Money',
-        amount: amt,
-        fee: fee,
-        balance: balance,
-        recipient: recipient,
-        phone: phone,
-        category: 'Transfer',
-        date: dateStr,
-        time: timeStr,
-        rawText: text,
-        createdAt: fallbackDate ?? DateTime.now(),
-      );
-    }
-
-    // Receive Money
-    final recvMatch = RegExp(r'(?:You\s+have\s+received|received)\s+(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+from\s+(.+?)\s+on\s+(\d{1,2}[\/\.-]\d{1,2}[\/\.-]\d{2,4})', caseSensitive: false).firstMatch(text);
-    if (recvMatch != null) {
-      final amt = _cleanAmount(recvMatch.group(1));
-      final rawSource = recvMatch.group(2)!.trim();
-      final phoneMatch = RegExp(r'(07\d{8}|01\d{8}|\+?254\d{9}|07[Xx]{8})$').firstMatch(rawSource);
-      final phone = phoneMatch?.group(1);
-      final sender = phoneMatch != null ? rawSource.substring(0, phoneMatch.start).trim() : rawSource;
-
-      return TransactionItem(
-        id: DateTime.now().microsecondsSinceEpoch,
-        transactionId: txId,
-        provider: 'M-Pesa',
-        transactionType: 'Receive Money',
-        amount: amt,
-        fee: fee,
-        balance: balance,
-        sender: sender,
-        phone: phone,
-        category: 'Income',
-        date: dateStr,
-        time: timeStr,
-        rawText: text,
-        createdAt: fallbackDate ?? DateTime.now(),
-      );
-    }
-
-    // Paybill
-    final paybillMatch = RegExp(r'(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+paid\s+to\s+([A-Za-z0-9\s\.\-_]+?)\s+for\s+account\s+([A-Za-z0-9\-_]+)\s+on', caseSensitive: false).firstMatch(text);
+    // Paybill ("Ksh1,000.00 sent to KPLC PREPAID for account 12345 on ...").
+    // Checked before Send Money because both start with "sent to".
+    final paybillMatch = RegExp(r'(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+(?:sent|paid)\s+to\s+(.+?)\s+for\s+account(?:\s+(.+?))?\s+on\s+\d', caseSensitive: false).firstMatch(text);
     if (paybillMatch != null) {
       return TransactionItem(
         id: DateTime.now().microsecondsSinceEpoch,
@@ -273,8 +241,53 @@ class FinancialMessageParser {
       );
     }
 
+    // Send Money ("Ksh1,500.00 sent to JANE 0712345678 on ...", or "sent Ksh1,500.00 to JANE on ...")
+    final sendMatch = RegExp(r'(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+sent\s+to\s+(.+?)\s+on\s+\d', caseSensitive: false).firstMatch(text) ??
+        RegExp(r'sent\s+(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+to\s+(.+?)\s+on\s+\d', caseSensitive: false).firstMatch(text);
+    if (sendMatch != null) {
+      final (recipient, phone) = _splitNameAndPhone(sendMatch.group(2)!);
+      return TransactionItem(
+        id: DateTime.now().microsecondsSinceEpoch,
+        transactionId: txId,
+        provider: 'M-Pesa',
+        transactionType: 'Send Money',
+        amount: _cleanAmount(sendMatch.group(1)),
+        fee: fee,
+        balance: balance,
+        recipient: recipient,
+        phone: phone,
+        category: 'Transfer',
+        date: dateStr,
+        time: timeStr,
+        rawText: text,
+        createdAt: fallbackDate ?? DateTime.now(),
+      );
+    }
+
+    // Receive Money
+    final recvMatch = RegExp(r'received\s+(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+from\s+(.+?)\s+on\s+\d', caseSensitive: false).firstMatch(text);
+    if (recvMatch != null) {
+      final (sender, phone) = _splitNameAndPhone(recvMatch.group(2)!);
+      return TransactionItem(
+        id: DateTime.now().microsecondsSinceEpoch,
+        transactionId: txId,
+        provider: 'M-Pesa',
+        transactionType: 'Receive Money',
+        amount: _cleanAmount(recvMatch.group(1)),
+        fee: fee,
+        balance: balance,
+        sender: sender,
+        phone: phone,
+        category: 'Income',
+        date: dateStr,
+        time: timeStr,
+        rawText: text,
+        createdAt: fallbackDate ?? DateTime.now(),
+      );
+    }
+
     // Buy Goods / Till
-    final buyMatch = RegExp(r'(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+paid\s+to\s+([A-Za-z0-9\s\.\-_]+?)\.?\s+on', caseSensitive: false).firstMatch(text);
+    final buyMatch = RegExp(r'(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+paid\s+to\s+(.+?)\.?\s+on\s+\d', caseSensitive: false).firstMatch(text);
     if (buyMatch != null) {
       return TransactionItem(
         id: DateTime.now().microsecondsSinceEpoch,
@@ -286,6 +299,46 @@ class FinancialMessageParser {
         balance: balance,
         recipient: buyMatch.group(2)?.trim().replaceAll(RegExp(r'\.+$'), ''),
         category: 'Shopping',
+        date: dateStr,
+        time: timeStr,
+        rawText: text,
+        createdAt: fallbackDate ?? DateTime.now(),
+      );
+    }
+
+    // Withdrawal
+    final withdrawMatch = RegExp(r'(?:Withdraw|withdrawn)\s+(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+from\s+([A-Za-z0-9\s\-_]+?)(?:\s+on|\s+New)', caseSensitive: false).firstMatch(text);
+    if (withdrawMatch != null) {
+      return TransactionItem(
+        id: DateTime.now().microsecondsSinceEpoch,
+        transactionId: txId,
+        provider: 'M-Pesa',
+        transactionType: 'Withdrawal',
+        amount: _cleanAmount(withdrawMatch.group(1)),
+        fee: fee,
+        balance: balance,
+        recipient: withdrawMatch.group(2)?.trim(),
+        category: 'Cash Withdrawal',
+        date: dateStr,
+        time: timeStr,
+        rawText: text,
+        createdAt: fallbackDate ?? DateTime.now(),
+      );
+    }
+
+    // Airtime
+    final airtimeMatch = RegExp(r'(?:bought|purchased)\s+(?:Ksh|KES)\.?\s*([\d,]+\.?\d*)\s+of\s+airtime\s+on', caseSensitive: false).firstMatch(text);
+    if (airtimeMatch != null) {
+      return TransactionItem(
+        id: DateTime.now().microsecondsSinceEpoch,
+        transactionId: txId,
+        provider: 'M-Pesa',
+        transactionType: 'Airtime',
+        amount: _cleanAmount(airtimeMatch.group(1)),
+        fee: fee,
+        balance: balance,
+        recipient: 'Safaricom Airtime',
+        category: 'Airtime & Data',
         date: dateStr,
         time: timeStr,
         rawText: text,
@@ -401,8 +454,12 @@ class TransactionItem {
   final String category;
   final String? date;
   final String? time;
+  /// Empty if the item was restored from the cloud, which never holds the SMS text.
   final String rawText;
   final DateTime createdAt;
+
+  /// The item's [dedupeKey] in the cloud. Only set on items restored from there.
+  final String? cloudKey;
 
   TransactionItem({
     required this.id,
@@ -421,6 +478,7 @@ class TransactionItem {
     this.time,
     required this.rawText,
     required this.createdAt,
+    this.cloudKey,
   });
 
   factory TransactionItem.fromJson(Map<String, dynamic> json) {
@@ -443,6 +501,7 @@ class TransactionItem {
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at']) ?? DateTime.now()
           : DateTime.now(),
+      cloudKey: json['cloud_key'],
     );
   }
 
@@ -464,13 +523,38 @@ class TransactionItem {
       'time_str': time,
       'raw_text': rawText,
       'created_at': createdAt.toIso8601String(),
+      'cloud_key': cloudKey,
     };
   }
+
+  /// Two items with the same key are the same transaction. Type and amount are part of
+  /// the key because M-Pesa can reuse a payment's ID in a separate notice about it
+  /// (e.g. a Fuliza charge). Without an ID, the SMS text is hashed, because this key is
+  /// uploaded and the text must stay on the phone.
+  late final String dedupeKey = cloudKey ??
+      (transactionId != null
+          ? '$provider|$transactionId|$transactionType|$amount'
+          : 'sms|${sha256.convert(utf8.encode(rawText.trim()))}');
 
   bool get isIncome =>
       transactionType.toLowerCase().contains('receive') ||
       transactionType.toLowerCase().contains('credit') ||
       category.toLowerCase() == 'income';
+}
+
+/// Adds [other] to [preferred], newest first. Where both hold the same transaction,
+/// the one in [preferred] is kept. Items in [other] whose SMS is in [rereadTexts] are
+/// dropped, because [preferred] holds a newer reading of that SMS.
+List<TransactionItem> mergeTransactions(
+  List<TransactionItem> preferred,
+  List<TransactionItem> other, {
+  Set<String> rereadTexts = const {},
+}) {
+  final merged = {for (final item in preferred) item.dedupeKey: item};
+  for (final item in other) {
+    if (!rereadTexts.contains(item.rawText.trim())) merged.putIfAbsent(item.dedupeKey, () => item);
+  }
+  return merged.values.toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 }
 
 // -------------------------------------------------------------
@@ -485,11 +569,13 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
-  final String backendUrl = 'http://192.168.1.100:8000';
   List<TransactionItem> _transactions = [];
   bool _isLoading = false;
   bool _isSmsPermissionActive = false;
   String _scanStatus = '';
+  final ValueNotifier<String> _syncStatus = ValueNotifier('');
+  StreamSubscription<AuthState>? _authSubscription;
+  Future<void> _lastSync = Future.value();
 
   @override
   void initState() {
@@ -497,14 +583,25 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     _checkPermissionAndInit();
   }
 
+  @override
+  void dispose() {
+    _authSubscription?.cancel();
+    _syncStatus.dispose();
+    super.dispose();
+  }
+
   Future<void> _checkPermissionAndInit() async {
     final granted = await NativeSmsService.hasPermission();
     final saved = await NativeSmsService.loadTransactions();
+    if (!mounted) return;
 
     setState(() {
       _isSmsPermissionActive = granted;
       _transactions = saved;
     });
+
+    // Listen only once the saved list is loaded. This also reports an existing sign-in.
+    _authSubscription = CloudSync.authChanges.listen(_onAuthChange, onError: (_) {});
 
     if (granted && _transactions.isEmpty) {
       _scanDeviceSms();
@@ -579,7 +676,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       });
 
       final List<TransactionItem> extracted = [];
-      final Set<String> seenIds = {};
 
       for (var msg in rawMessages) {
         final body = (msg['body'] ?? '') as String;
@@ -588,25 +684,23 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         final msgDate = timestamp > 0 ? DateTime.fromMillisecondsSinceEpoch(timestamp) : DateTime.now();
 
         final parsed = FinancialMessageParser.parse(body, sender: sender, date: msgDate);
-        if (parsed != null) {
-          final key = parsed.transactionId ?? body.trim();
-          if (!seenIds.contains(key)) {
-            seenIds.add(key);
-            extracted.add(parsed);
-          }
-        }
+        if (parsed != null) extracted.add(parsed);
       }
 
+      // Keep saved items that are no longer in the inbox, were added by hand, or came from the cloud
       setState(() {
-        _transactions = extracted;
-        _scanStatus = 'Scan complete! Extracted ${extracted.length} transactions.';
+        _transactions = mergeTransactions(
+          extracted,
+          _transactions,
+          rereadTexts: {for (final msg in rawMessages) ((msg['body'] ?? '') as String).trim()}..remove(''),
+        );
+        _scanStatus = 'Scan complete! ${_transactions.length} transactions saved.';
       });
 
       // Save locally on device
-      await NativeSmsService.saveTransactions(extracted);
+      await NativeSmsService.saveTransactions(_transactions);
 
-      // Sync to backend
-      _syncToBackend(extracted);
+      unawaited(_syncToCloud());
     } catch (e) {
       setState(() => _scanStatus = 'Scan error: $e');
     } finally {
@@ -614,86 +708,73 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     }
   }
 
-  Future<void> _syncToBackend(List<TransactionItem> items) async {
-    if (items.isEmpty) return;
-    try {
-      final payload = {
-        'items': items.map((e) => {'text': e.rawText, 'source_type': e.provider.toLowerCase()}).toList()
-      };
-      await http.post(
-        Uri.parse('$backendUrl/ingest/batch'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(payload),
-      ).timeout(const Duration(seconds: 4));
-    } catch (_) {}
+  void _onAuthChange(AuthState state) {
+    if (state.event == AuthChangeEvent.signedOut) {
+      // Items without SMS text exist only in that account, so they leave with it.
+      setState(() => _transactions = _transactions.where((tx) => tx.rawText.isNotEmpty).toList());
+      NativeSmsService.saveTransactions(_transactions);
+      _syncStatus.value = '';
+    } else if (state.session != null &&
+        (state.event == AuthChangeEvent.signedIn || state.event == AuthChangeEvent.initialSession)) {
+      _syncToCloud();
+    }
   }
 
-  // Download Excel / Spreadsheet document of transactions
-  Future<void> _downloadExcelDocument() async {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Preparing and generating spreadsheet file...')),
-    );
+  /// Syncs run one after another, so none works from an outdated list.
+  Future<void> _syncToCloud() => _lastSync = _lastSync.then((_) => _runSync());
 
-    // 1. Sync current list to backend first if possible
-    await _syncToBackend(_transactions);
-
+  Future<void> _runSync() async {
+    final userId = CloudSync.user?.id;
+    if (userId == null || !mounted) return;
+    _syncStatus.value = 'Syncing...';
     try {
-      // 2. Fetch the actual Excel file bytes directly from backend
-      final response = await http
-          .get(Uri.parse('$backendUrl/export/excel'))
-          .timeout(const Duration(seconds: 6));
-
-      if (response.statusCode == 200 && response.bodyBytes.length > 100) {
-        final filename = 'pesaflow_transactions_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
-        final success = await NativeSmsService.saveAndOpenExcel(response.bodyBytes, filename: filename);
-
-        if (mounted && success) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Saved to Downloads/$filename'),
-              backgroundColor: const Color(0xFF004D40),
-            ),
-          );
-          return;
-        }
-      }
-    } catch (_) {}
-
-    // 3. Fallback: Generate spreadsheet directly on-device from extracted transactions
-    try {
-      final buffer = StringBuffer();
-      buffer.writeln('ID,Transaction Code,Provider,Type,Amount (KSh),Fee (KSh),Balance (KSh),Recipient,Sender,Phone,Account No,Category,Date,Time,Original SMS');
-      for (var tx in _transactions) {
-        buffer.writeln(
-          '${tx.id},"${tx.transactionId ?? ''}","${tx.provider}","${tx.transactionType}",${tx.amount},${tx.fee},"${tx.balance ?? ''}","${tx.recipient ?? ''}","${tx.sender ?? ''}","${tx.phone ?? ''}","${tx.accountNumber ?? ''}","${tx.category}","${tx.date ?? ''}","${tx.time ?? ''}","${tx.rawText.replaceAll('"', '""')}"'
-        );
-      }
-      final csvBytes = Uint8List.fromList(utf8.encode(buffer.toString()));
-      final filename = 'pesaflow_transactions_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv';
-      final success = await NativeSmsService.saveAndOpenExcel(csvBytes, filename: filename);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(success ? 'Spreadsheet saved to Downloads/$filename' : 'Saved to Downloads'),
-            backgroundColor: const Color(0xFF004D40),
-          ),
-        );
-      }
-    } catch (err) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Export error: $err'), backgroundColor: Colors.redAccent),
-        );
+      final cloudItems = await CloudSync.sync(_transactions);
+      // Signed out, or changed account, while syncing
+      if (!mounted || CloudSync.user?.id != userId) return;
+      setState(() => _transactions = mergeTransactions(_transactions, cloudItems));
+      await NativeSmsService.saveTransactions(_transactions);
+      _syncStatus.value =
+          '${cloudItems.length} transactions backed up at ${DateFormat('HH:mm').format(DateTime.now())}.';
+    } catch (e) {
+      debugPrint('Cloud sync failed: $e');
+      if (mounted && CloudSync.user?.id == userId) {
+        _syncStatus.value = 'Backup failed. Your transactions are still saved on this phone.';
       }
     }
   }
 
-  void _onManualAdded(TransactionItem item) {
+  void _openAccount() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => AccountScreen(syncStatus: _syncStatus, onSync: _syncToCloud),
+    ));
+  }
+
+  // Build the spreadsheet on the phone, save it to Downloads and open it
+  Future<void> _downloadExcelDocument() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final filename = 'pesaflow_transactions_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+      final success = await NativeSmsService.saveAndOpenExcel(buildExcel(_transactions), filename: filename);
+      messenger.showSnackBar(SnackBar(
+        content: Text(success ? 'Saved to Downloads/$filename' : 'Could not save the spreadsheet.'),
+        backgroundColor: success ? const Color(0xFF004D40) : Colors.redAccent,
+      ));
+    } catch (err) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Export error: $err'), backgroundColor: Colors.redAccent),
+      );
+    }
+  }
+
+  /// Returns false if the transaction is already in the list.
+  bool _onManualAdded(TransactionItem item) {
+    if (_transactions.any((tx) => tx.dedupeKey == item.dedupeKey)) return false;
     setState(() {
       _transactions.insert(0, item);
     });
     NativeSmsService.saveTransactions(_transactions);
+    _syncToCloud();
+    return true;
   }
 
   @override
@@ -705,6 +786,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onToggleSmsPermission: _toggleSmsPermission,
         onScanSms: _scanDeviceSms,
         onDownloadExcel: _downloadExcelDocument,
+        onOpenAccount: _openAccount,
         isLoading: _isLoading,
       ),
       TransactionsTab(
@@ -720,7 +802,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onDownloadExcel: _downloadExcelDocument,
         scanStatus: _scanStatus,
         isLoading: _isLoading,
-        backendUrl: backendUrl,
         onAdded: _onManualAdded,
         transactionCount: _transactions.length,
       ),
@@ -774,6 +855,7 @@ class DashboardTab extends StatelessWidget {
   final VoidCallback onToggleSmsPermission;
   final VoidCallback onScanSms;
   final VoidCallback onDownloadExcel;
+  final VoidCallback onOpenAccount;
   final bool isLoading;
 
   const DashboardTab({
@@ -783,6 +865,7 @@ class DashboardTab extends StatelessWidget {
     required this.onToggleSmsPermission,
     required this.onScanSms,
     required this.onDownloadExcel,
+    required this.onOpenAccount,
     required this.isLoading,
   });
 
@@ -812,6 +895,11 @@ class DashboardTab extends StatelessWidget {
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.cloud_outlined),
+            tooltip: 'Cloud backup',
+            onPressed: onOpenAccount,
+          ),
           IconButton(
             icon: const Icon(Icons.table_view_outlined),
             tooltip: 'Download Excel',
@@ -1274,8 +1362,7 @@ class SmsScannerTab extends StatefulWidget {
   final VoidCallback onDownloadExcel;
   final String scanStatus;
   final bool isLoading;
-  final String backendUrl;
-  final ValueChanged<TransactionItem> onAdded;
+  final bool Function(TransactionItem) onAdded;
   final int transactionCount;
 
   const SmsScannerTab({
@@ -1286,7 +1373,6 @@ class SmsScannerTab extends StatefulWidget {
     required this.onDownloadExcel,
     required this.scanStatus,
     required this.isLoading,
-    required this.backendUrl,
     required this.onAdded,
     required this.transactionCount,
   });
@@ -1309,9 +1395,11 @@ class _SmsScannerTabState extends State<SmsScannerTab> {
     setState(() => _isProcessing = false);
 
     if (parsed != null) {
-      widget.onAdded(parsed);
+      final added = widget.onAdded(parsed);
       setState(() {
-        _manualResult = 'Extracted: ${parsed.provider} ${parsed.transactionType} of KSh ${parsed.amount}';
+        _manualResult = added
+            ? 'Extracted: ${parsed.provider} ${parsed.transactionType} of KSh ${parsed.amount}'
+            : 'Already saved, so it was not added again.';
         _controller.clear();
       });
     } else {
@@ -1583,7 +1671,10 @@ class TransactionListTile extends StatelessWidget {
                   color: Colors.grey.shade100,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Text(item.rawText, style: const TextStyle(fontSize: 12, color: Colors.black87)),
+                child: Text(
+                  item.rawText.isEmpty ? 'Not available. The SMS stays on the phone that received it.' : item.rawText,
+                  style: const TextStyle(fontSize: 12, color: Colors.black87),
+                ),
               ),
             ],
           ),

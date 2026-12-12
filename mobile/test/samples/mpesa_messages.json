@@ -1,0 +1,186 @@
+{
+  "note": "Made-up messages in M-Pesa's wording, used by the parser tests.",
+  "financial": [
+    {
+      "name": "send money",
+      "text": "SGH7K2L9QA Confirmed. Ksh1,500.00 sent to JANE WANJIKU 0712345678 on 3/11/26 at 2:15 PM. New M-PESA balance is Ksh4,200.50. Transaction cost, Ksh23.00.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 23.0,
+        "recipient": "JANE WANJIKU",
+        "sender": null,
+        "phone": "0712345678",
+        "account_number": null,
+        "transaction_id": "SGH7K2L9QA",
+        "transaction_type": "Send Money",
+        "amount": 1500.0,
+        "balance": 4200.5
+      }
+    },
+    {
+      "name": "send money, masked number",
+      "text": "SGH7K2L9QB Confirmed. Ksh200.00 sent to PETER OTIENO 0722***111 on 3/11/26 at 3:00 PM. New M-PESA balance is Ksh4,000.50. Transaction cost, Ksh7.00.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 7.0,
+        "recipient": "PETER OTIENO",
+        "sender": null,
+        "phone": "0722***111",
+        "account_number": null,
+        "transaction_id": "SGH7K2L9QB",
+        "transaction_type": "Send Money",
+        "amount": 200.0,
+        "balance": 4000.5
+      }
+    },
+    {
+      "name": "send money, amount after the verb",
+      "text": "SGH7K2L9QC Confirmed. You have sent Ksh300.00 to MARY ACHIENG 0110123456 on 3/11/26 at 4:00 PM. New M-PESA balance is Ksh3,700.50.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 0.0,
+        "recipient": "MARY ACHIENG",
+        "sender": null,
+        "phone": "0110123456",
+        "account_number": null,
+        "transaction_id": "SGH7K2L9QC",
+        "transaction_type": "Send Money",
+        "amount": 300.0,
+        "balance": 3700.5
+      }
+    },
+    {
+      "name": "receive money",
+      "text": "SGH7K2L9QD Confirmed.You have received Ksh2,000.00 from JOHN KAMAU 0722000111 on 4/11/26 at 9:01 AM New M-PESA balance is Ksh6,200.50.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 0.0,
+        "recipient": null,
+        "sender": "JOHN KAMAU",
+        "phone": "0722000111",
+        "account_number": null,
+        "transaction_id": "SGH7K2L9QD",
+        "transaction_type": "Receive Money",
+        "amount": 2000.0,
+        "balance": 6200.5
+      }
+    },
+    {
+      "name": "receive from a bank",
+      "text": "SGH7K2L9QE Confirmed.You have received Ksh800.00 from KCB BANK on 4/11/26 at 9:30 AM New M-PESA balance is Ksh7,000.50.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 0.0,
+        "recipient": null,
+        "sender": "KCB BANK",
+        "phone": null,
+        "account_number": null,
+        "transaction_id": "SGH7K2L9QE",
+        "transaction_type": "Receive Money",
+        "amount": 800.0,
+        "balance": 7000.5
+      }
+    },
+    {
+      "name": "paybill",
+      "text": "SGH7K2L9QF Confirmed. Ksh1,000.00 sent to KPLC PREPAID for account 12345678 on 5/11/26 at 8:00 AM New M-PESA balance is Ksh5,200.50. Transaction cost, Ksh0.00.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 0.0,
+        "recipient": "KPLC PREPAID",
+        "sender": null,
+        "phone": null,
+        "account_number": "12345678",
+        "transaction_id": "SGH7K2L9QF",
+        "transaction_type": "Paybill",
+        "amount": 1000.0,
+        "balance": 5200.5
+      }
+    },
+    {
+      "name": "paybill to a bank, spaces in account",
+      "text": "SGH7K2L9QG Confirmed. Ksh5,000.00 sent to EQUITY BANK for account JANE W 01 on 7/11/26 at 1:00 PM New M-PESA balance is Ksh900.00. Transaction cost, Ksh34.00.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 34.0,
+        "recipient": "EQUITY BANK",
+        "sender": null,
+        "phone": null,
+        "account_number": "JANE W 01",
+        "transaction_id": "SGH7K2L9QG",
+        "transaction_type": "Paybill",
+        "amount": 5000.0,
+        "balance": 900.0
+      }
+    },
+    {
+      "name": "till with ampersand",
+      "text": "SGH7K2L9QH Confirmed. Ksh350.00 paid to NAIVAS & SONS. on 5/11/26 at 6:30 PM.New M-PESA balance is Ksh4,850.50. Transaction cost, Ksh0.00.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 0.0,
+        "recipient": "NAIVAS & SONS",
+        "sender": null,
+        "phone": null,
+        "account_number": null,
+        "transaction_id": "SGH7K2L9QH",
+        "transaction_type": "Buy Goods",
+        "amount": 350.0,
+        "balance": 4850.5
+      }
+    },
+    {
+      "name": "withdrawal",
+      "text": "SGH7K2L9QJ Confirmed.on 6/11/26 at 10:00 AMWithdraw Ksh1,000.00 from 123456 - MAMA SHOP AGENCY New M-PESA balance is Ksh3,821.50. Transaction cost, Ksh29.00.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 29.0,
+        "recipient": "123456 - MAMA SHOP AGENCY",
+        "sender": null,
+        "phone": null,
+        "account_number": null,
+        "transaction_id": "SGH7K2L9QJ",
+        "transaction_type": "Withdrawal",
+        "amount": 1000.0,
+        "balance": 3821.5
+      }
+    },
+    {
+      "name": "airtime",
+      "text": "SGH7K2L9QK confirmed.You bought Ksh50.00 of airtime on 6/11/26 at 11:00 AM.New M-PESA balance is Ksh3,771.50.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 0.0,
+        "recipient": "Safaricom Airtime",
+        "sender": null,
+        "phone": null,
+        "account_number": null,
+        "transaction_id": "SGH7K2L9QK",
+        "transaction_type": "Airtime",
+        "amount": 50.0,
+        "balance": 3771.5
+      }
+    },
+    {
+      "name": "no transaction id",
+      "text": "You have received Ksh100.00 from WANJIRU NJOROGE 0712345678 on 6/11/26 at 11:30 AM. Your M-PESA balance is Ksh3,871.50.",
+      "expected": {
+        "provider": "M-Pesa",
+        "fee": 0.0,
+        "recipient": null,
+        "sender": "WANJIRU NJOROGE",
+        "phone": "0712345678",
+        "account_number": null,
+        "transaction_id": null,
+        "transaction_type": "Receive Money",
+        "amount": 100.0,
+        "balance": 3871.5
+      }
+    }
+  ],
+  "not_financial": [
+    "Mum, the doctor says the results are fine",
+    "Your verification code is 445566",
+    "Are we still meeting for lunch tomorrow?"
+  ]
+}

@@ -1,10 +1,10 @@
 # PesaFlow — Mobile Money Text Extractor & Financial Manager
 
-**PesaFlow** is an offline-capable, privacy-first mobile money transaction extractor and financial analytics system designed for East African mobile financial services (Safaricom M-Pesa, Airtel Money, KCB Bank, Equity Bank, Co-op Bank, etc.).
+**PesaFlow** is a privacy-first Flutter app that extracts and tracks mobile money transactions for East African financial services (Safaricom M-Pesa, Airtel Money, KCB Bank, Equity Bank, Co-op Bank, etc.).
 
-It automatically reads incoming SMS messages from the device, filters out personal messages using a 3-layer security filter, extracts structured financial details (Transaction ID, Amount, Fee, Balance, Recipient, Sender, Date, Time), and visualizes the financial activity across dedicated mobile and web dashboards with one-tap Excel export.
+It reads SMS messages from the phone, filters out personal messages using a 3-layer filter, extracts structured financial details (Transaction ID, Amount, Fee, Balance, Recipient, Sender, Date, Time), and shows the financial activity in a dashboard with one-tap Excel export.
 
-> 🔒 **100% Local & Deterministic:** No Ollama or external LLM dependencies. All parsing is handled instantly on-device using local regex and rule-based extractors, guaranteeing zero data leakage and full offline capability.
+> 🔒 **Your SMS messages stay on your phone.** All parsing happens on the device with rule-based extractors, with no AI service involved. The app works fully offline without an account. If you choose to sign in, the extracted fields (amounts, names, phone numbers, balances, dates) are backed up to Supabase, but the SMS text is not.
 
 ---
 
@@ -18,87 +18,56 @@ The mobile client is built natively with **Flutter** (Dart + Kotlin) and feature
   1. **Filter A (Approved Senders):** Matches verified financial sender names (`MPESA`, `SAFARICOM`, `AIRTEL`, `KCB`, `EQUITY`, `COOP`, `NCBA`, `ABSA`, `STANBIC`, etc.).
   2. **Filter B (Financial Keywords):** Requires action verbs (`Sent`, `Received`, `Paid`, `Withdrawn`, `Bought`, `Balance`, `Debited`, `Credited`, `Confirmed`, `Paybill`).
   3. **Filter C (Currency & Pattern Validation):** Validates currency markers (`KSh`, `KES`, `USD`) and numerical amounts. Personal texts, OTP codes, and family messages are discarded immediately.
-* **Excel Export (.xlsx / .csv):** One-tap export that saves the spreadsheet directly into the phone's **Downloads** folder (`MediaStore.Downloads`) and triggers Android's "Open With" dialog (Microsoft Excel, Google Sheets, Drive).
+* **Excel Export (.xlsx):** One-tap export, built on the phone so it works offline. Saves the spreadsheet directly into the phone's **Downloads** folder (`MediaStore.Downloads`) and triggers Android's "Open With" dialog (Microsoft Excel, Google Sheets, Drive).
+* **Cloud Backup (optional):** Sign in with email and password to back up transactions to Supabase and restore them on another phone. Open it with the cloud icon on the Dashboard.
 * **Core Tabs:**
   * **📊 Dashboard:** Total Net Flow, Total Received (Green), Total Sent (Red), transaction count, and recent transactions.
   * **📋 Transactions:** Real-time search by contact, amount, or transaction ID, with provider filter chips (`All`, `M-Pesa`, `Airtel Money`, `Bank`) and detailed bottom sheet view.
   * **🏦 Accounts:** Balances and flow breakdowns grouped by provider account.
   * **📥 SMS Scanner:** Device SMS permission controls, scan status, Excel download, and manual message parsing.
 
----
-
-## 💻 Web Frontend (React + Vite + TypeScript)
-
-* Responsive desktop & tablet dashboard built with React 18, Vite, and modern CSS.
-* Accessible from any device on your local network (`http://<PC-IP>:5173`).
-* Interactive transaction table, search, provider filters, batch ingestion, and multi-format exports (CSV, Excel, Word, PDF).
+> **Platforms:** Android only for SMS reading. iOS does not let apps read SMS messages, and saving, Excel export and SMS scanning are not implemented there.
 
 ---
 
-## ⚙️ Backend API (FastAPI)
+## 🗄️ Database (Supabase)
 
-* **Framework:** FastAPI with Python 3.8+
-* **Database:** SQLAlchemy supporting PostgreSQL (Docker) with automatic fallback to local SQLite (`pesaflow.db`) for effortless zero-config development.
-* **Extraction Service:** `parser_service.py` with multi-provider regex parsing for Safaricom M-Pesa, Airtel Money, and major banks.
-* **Report Generation:** Generates real `.xlsx` (OpenPyXL), `.docx` (python-docx), `.pdf` (ReportLab), and `.csv` reports.
+The app talks directly to [Supabase](https://supabase.com); there is no separate backend to run.
+
+* **Table:** `transactions`, created by the SQL in [`supabase/migrations`](supabase/migrations).
+* **Access:** Row Level Security lets each signed-in user read and change only their own rows.
+* **Syncing:** Runs after sign-in, after each inbox scan, after a manual entry, and with **Sync now**. Syncing again does not create duplicates.
 
 ---
 
 ## 🚀 Getting Started
 
 ### 1. Prerequisites
-* Python 3.8+
-* Node.js 18+
-* Flutter SDK (3.40+)
-* Android Device with USB Debugging enabled (for mobile deployment)
+* Flutter SDK with Dart 3.13.7 or newer
+* An Android phone with USB debugging enabled
+* A free Supabase account, only if you want cloud backup
 
----
+### 2. Set Up Supabase (optional)
+1. Create a project at [supabase.com/dashboard](https://supabase.com/dashboard).
+2. Open **SQL Editor**, paste the contents of [`supabase/migrations/20261212000000_create_transactions.sql`](supabase/migrations/20261212000000_create_transactions.sql) and run it once.
+3. Copy `mobile/supabase.example.json` to `mobile/supabase.json`, then fill in the project URL and **publishable** key from the project's API settings. Git ignores this file.
 
-### 2. Backend Setup
-```bash
-cd backend
-pip install -r requirements.txt
-python run.py
-```
-*API will run on `http://0.0.0.0:8000` (auto-creates database tables and listens across local network).*
+   ⚠️ Never put the **secret** (`service_role`) key in the app. It bypasses Row Level Security.
+4. New accounts must confirm their email by default. Supabase's built-in email service is for testing only, so set up custom SMTP in the project's authentication settings before giving the app to other people. While developing, you can turn off email confirmation instead.
 
----
-
-### 3. Web Frontend Setup
-```bash
-cd frontend
-npm install
-npm run dev
-```
-*Web dashboard opens at `http://localhost:5173` (or `http://<your-ip>:5173` on mobile browsers).*
-
----
-
-### 4. Running the Flutter Mobile App on Device
-1. Connect your Android phone via USB cable and ensure **USB Debugging** is enabled.
-2. In the `mobile` folder:
+### 3. Run the App
 ```bash
 cd mobile
-flutter run
+flutter pub get
+flutter run --dart-define-from-file=supabase.json
 ```
-3. The app compiles and installs directly onto your phone screen.
+Without Supabase, use plain `flutter run`. The app then keeps everything on the phone.
 
----
-
-## 🔌 Core API Endpoints
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/dashboard/summary` | `GET` | Financial summary (total received, sent, net flow, counts) |
-| `/transactions` | `GET` | Search and filter transactions (by provider, type, date) |
-| `/accounts` | `GET` | Balances and cash flows grouped by account/provider |
-| `/ingest` | `POST` | Ingest and parse a single SMS message |
-| `/ingest/batch` | `POST` | Ingest and parse a batch list of SMS messages |
-| `/filter` | `POST` | Test text against the 3-layer financial filter without saving |
-| `/export/excel` | `GET, HEAD` | Download formatted transactions Excel file (`.xlsx`) |
-| `/export/csv` | `GET, HEAD` | Download CSV spreadsheet |
-| `/export/pdf` | `GET, HEAD` | Download printable PDF financial report |
-| `/export/word` | `GET, HEAD` | Download formatted Word document (`.docx`) |
+### 4. Run the Tests
+```bash
+cd mobile
+flutter test
+```
 
 ---
 
