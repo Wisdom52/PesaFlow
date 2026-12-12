@@ -23,10 +23,10 @@ The mobile client is built natively with **Flutter** (Dart + Kotlin) and feature
 * **Private Accounts:** Nothing is shown until you sign in with your phone number and password. Each account sees only its own transactions.
 * **Cloud Backup:** Transactions are backed up to your account and restored when you sign in on another phone.
 * **Core Tabs:**
-  * **📊 Dashboard:** Total Net Flow, Total Received (Green), Total Sent (Red), transaction count, and recent transactions.
-  * **📋 Transactions:** Real-time search by contact, amount, or transaction ID, with provider filter chips (`All`, `M-Pesa`, `Airtel Money`, `Bank`) and detailed bottom sheet view.
-  * **🏦 Accounts:** Balances and flow breakdowns grouped by provider account.
-  * **📥 SMS Scanner:** Device SMS permission controls, scan status, Excel download, and manual message parsing.
+  * **📊 Dashboard:** Net flow, money received and spent, fees, recent transactions, and a category grid. Tap a category to see its transactions.
+  * **📋 Transactions:** Search by name, phone number, or transaction code, with filters (`All`, `M-Pesa`, `Airtel Money`, `Banks`) and a details sheet.
+  * **🏦 Accounts:** Balance, money in and out, and fees for each mobile money or bank account.
+  * **📥 SMS Scanner:** SMS reading controls, Excel export, and adding a message by hand.
 
 > **Platforms:** Android only for SMS reading. iOS does not let apps read SMS messages, and saving, Excel export and SMS scanning are not implemented there.
 
@@ -102,4 +102,4 @@ flutter test
 
 ## 📄 License
 
-MIT
+MIT. The bundled Inter font is under the [SIL Open Font License](mobile/assets/fonts/OFL.txt).

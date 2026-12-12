@@ -11,7 +11,12 @@ import 'auth.dart';
 import 'auth_screen.dart';
 import 'cloud_sync.dart';
 import 'excel_export.dart';
+import 'screens/accounts_tab.dart';
+import 'screens/dashboard_tab.dart';
+import 'screens/sms_scanner_tab.dart';
+import 'screens/transactions_tab.dart';
 import 'secure_store.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,21 +32,7 @@ class PesaFlowApp extends StatelessWidget {
     return MaterialApp(
       title: 'PesaFlow',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF00897B),
-          primary: const Color(0xFF00897B),
-          secondary: const Color(0xFF1E88E5),
-          surface: const Color(0xFFF8F9FA),
-        ),
-        useMaterial3: true,
-        fontFamily: 'Roboto',
-        cardTheme: CardThemeData(
-          elevation: 1,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          color: Colors.white,
-        ),
-      ),
+      theme: buildTheme(),
       home: const AuthGate(),
     );
   }
@@ -571,6 +562,8 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
+  String? _categoryFilter;
+  String? _providerFilter;
   List<TransactionItem> _transactions = [];
   bool _isLoading = false;
   bool _isSmsPermissionActive = false;
@@ -798,11 +791,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       final success = await NativeSmsService.saveAndOpenExcel(buildExcel(_transactions), filename: filename);
       messenger.showSnackBar(SnackBar(
         content: Text(success ? 'Saved to Downloads/$filename' : 'Could not save the spreadsheet.'),
-        backgroundColor: success ? const Color(0xFF004D40) : Colors.redAccent,
+        backgroundColor: success ? Brand.green : Brand.danger,
       ));
     } catch (err) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Export error: $err'), backgroundColor: Colors.redAccent),
+        SnackBar(content: Text('Export error: $err'), backgroundColor: Brand.danger),
       );
     }
   }
@@ -818,24 +811,38 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     return true;
   }
 
+  void _showTransactions({String? category, String? provider}) => setState(() {
+        _categoryFilter = category;
+        _providerFilter = provider;
+        _currentIndex = 1;
+      });
+
   @override
   Widget build(BuildContext context) {
     final screens = [
       DashboardTab(
+        userName: Auth.userName,
         transactions: _transactions,
         isSmsPermissionActive: _isSmsPermissionActive,
         onToggleSmsPermission: _toggleSmsPermission,
         onScanSms: _scanDeviceSms,
         onDownloadExcel: _downloadExcelDocument,
         onOpenAccount: _openAccount,
+        onSeeAll: _showTransactions,
+        onOpenCategory: (category) => _showTransactions(category: category),
         isLoading: _isLoading,
       ),
       TransactionsTab(
         transactions: _transactions,
         onRefresh: _scanDeviceSms,
         onDownloadExcel: _downloadExcelDocument,
+        initialCategory: _categoryFilter,
+        initialProvider: _providerFilter,
       ),
-      AccountsTab(transactions: _transactions),
+      AccountsTab(
+        transactions: _transactions,
+        onOpenProvider: (provider) => _showTransactions(provider: provider),
+      ),
       SmsScannerTab(
         isSmsPermissionActive: _isSmsPermissionActive,
         onToggleSmsPermission: _toggleSmsPermission,
@@ -849,890 +856,43 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     ];
 
     return Scaffold(
-      appBar: _isLoading
-          ? PreferredSize(
-              preferredSize: const Size.fromHeight(4),
-              child: const LinearProgressIndicator(color: Color(0xFF00897B)),
-            )
-          : null,
       body: screens[_currentIndex],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (index) => setState(() => _currentIndex = index),
-        indicatorColor: const Color(0xFFE0F2F1),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard, color: Color(0xFF00897B)),
-            label: 'Dashboard',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long, color: Color(0xFF00897B)),
-            label: 'Transactions',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet, color: Color(0xFF00897B)),
-            label: 'Accounts',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.sms_outlined),
-            selectedIcon: Icon(Icons.sms, color: Color(0xFF00897B)),
-            label: 'SMS Scanner',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// -------------------------------------------------------------
-// TAB 1: DASHBOARD
-// -------------------------------------------------------------
-class DashboardTab extends StatelessWidget {
-  final List<TransactionItem> transactions;
-  final bool isSmsPermissionActive;
-  final VoidCallback onToggleSmsPermission;
-  final VoidCallback onScanSms;
-  final VoidCallback onDownloadExcel;
-  final VoidCallback onOpenAccount;
-  final bool isLoading;
-
-  const DashboardTab({
-    super.key,
-    required this.transactions,
-    required this.isSmsPermissionActive,
-    required this.onToggleSmsPermission,
-    required this.onScanSms,
-    required this.onDownloadExcel,
-    required this.onOpenAccount,
-    required this.isLoading,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final currency = NumberFormat.currency(symbol: 'KSh ', decimalDigits: 2);
-
-    double totalReceived = 0;
-    double totalSent = 0;
-
-    for (var tx in transactions) {
-      if (tx.isIncome) {
-        totalReceived += tx.amount;
-      } else {
-        totalSent += (tx.amount + tx.fee);
-      }
-    }
-
-    final double netFlow = totalReceived - totalSent;
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Row(
-          children: [
-            Text('Pesa', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00897B))),
-            Text('Flow', style: TextStyle(fontWeight: FontWeight.bold)),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.account_circle_outlined),
-            tooltip: 'Account',
-            onPressed: onOpenAccount,
-          ),
-          IconButton(
-            icon: const Icon(Icons.table_view_outlined),
-            tooltip: 'Download Excel',
-            onPressed: onDownloadExcel,
-          ),
-          IconButton(
-            icon: const Icon(Icons.sync),
-            tooltip: 'Refresh SMS',
-            onPressed: isLoading ? null : onScanSms,
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: () async => onScanSms(),
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            // Permission Banner if inactive
-            if (!isSmsPermissionActive)
-              Card(
-                color: const Color(0xFFFFF3E0),
-                margin: const EdgeInsets.only(bottom: 16),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: const [
-                          Icon(Icons.info_outline, color: Color(0xFFE65100)),
-                          SizedBox(width: 8),
-                          Text('SMS Reading is Inactive', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Enable SMS reading to automatically extract transactions from your mobile money messages.',
-                        style: TextStyle(fontSize: 13, color: Colors.black87),
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        onPressed: onToggleSmsPermission,
-                        icon: const Icon(Icons.play_circle_filled),
-                        label: const Text('Enable SMS Reading'),
-                        style: FilledButton.styleFrom(backgroundColor: const Color(0xFF00897B)),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-            // Net Flow Hero Card
-            Card(
-              color: const Color(0xFF004D40),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Total Net Flow', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                    const SizedBox(height: 8),
-                    Text(
-                      currency.format(netFlow),
-                      style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            '${transactions.length} Transactions',
-                            style: const TextStyle(color: Colors.white, fontSize: 12),
-                          ),
-                        ),
-                        InkWell(
-                          onTap: onDownloadExcel,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF2E7D32),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Row(
-                              children: const [
-                                Icon(Icons.download, color: Colors.white, size: 14),
-                                SizedBox(width: 4),
-                                Text('Excel (.xlsx)', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // In & Out Cards
-            Row(
-              children: [
-                Expanded(
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: const [
-                              Icon(Icons.arrow_downward, color: Colors.green, size: 18),
-                              SizedBox(width: 4),
-                              Text('Received', style: TextStyle(fontSize: 13, color: Colors.grey)),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            currency.format(totalReceived),
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.green),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: const [
-                              Icon(Icons.arrow_upward, color: Colors.redAccent, size: 18),
-                              SizedBox(width: 4),
-                              Text('Sent / Spent', style: TextStyle(fontSize: 13, color: Colors.grey)),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            currency.format(totalSent),
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.redAccent),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-
-            // Recent Transactions Section Header
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Extracted Transactions',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                ),
-                if (transactions.isNotEmpty)
-                  TextButton.icon(
-                    onPressed: onDownloadExcel,
-                    icon: const Icon(Icons.download, size: 16),
-                    label: const Text('Excel'),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (transactions.isEmpty)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: Column(
-                    children: [
-                      const Icon(Icons.inbox_outlined, size: 48, color: Colors.grey),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'No transactions extracted yet',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Tap below to read incoming M-Pesa, Airtel, or Bank SMS directly from your device.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey, fontSize: 13),
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: onScanSms,
-                        icon: const Icon(Icons.sync),
-                        label: const Text('Scan Inbox Now'),
-                        style: FilledButton.styleFrom(backgroundColor: const Color(0xFF00897B)),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              ...transactions.take(10).map((tx) => TransactionListTile(item: tx)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// -------------------------------------------------------------
-// TAB 2: TRANSACTIONS LIST & FILTER
-// -------------------------------------------------------------
-class TransactionsTab extends StatefulWidget {
-  final List<TransactionItem> transactions;
-  final Future<void> Function() onRefresh;
-  final VoidCallback onDownloadExcel;
-
-  const TransactionsTab({
-    super.key,
-    required this.transactions,
-    required this.onRefresh,
-    required this.onDownloadExcel,
-  });
-
-  @override
-  State<TransactionsTab> createState() => _TransactionsTabState();
-}
-
-class _TransactionsTabState extends State<TransactionsTab> {
-  String _searchQuery = '';
-  String _selectedProvider = 'All';
-
-  @override
-  Widget build(BuildContext context) {
-    final filtered = widget.transactions.where((tx) {
-      final matchesSearch = _searchQuery.isEmpty ||
-          (tx.recipient?.toLowerCase().contains(_searchQuery.toLowerCase()) ?? false) ||
-          (tx.sender?.toLowerCase().contains(_searchQuery.toLowerCase()) ?? false) ||
-          (tx.transactionId?.toLowerCase().contains(_searchQuery.toLowerCase()) ?? false) ||
-          tx.rawText.toLowerCase().contains(_searchQuery.toLowerCase());
-
-      final matchesProvider = _selectedProvider == 'All' ||
-          tx.provider.toLowerCase().contains(_selectedProvider.toLowerCase());
-
-      return matchesSearch && matchesProvider;
-    }).toList();
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Transactions (${widget.transactions.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.table_view_outlined),
-            tooltip: 'Download Excel',
-            onPressed: widget.onDownloadExcel,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: 'Search name, reference, phone...',
-                prefixIcon: const Icon(Icons.search),
-                contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-                filled: true,
-                fillColor: Colors.white,
-              ),
-              onChanged: (val) => setState(() => _searchQuery = val),
-            ),
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: ['All', 'M-Pesa', 'Airtel Money', 'Bank'].map((provider) {
-                final isSelected = _selectedProvider == provider;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: FilterChip(
-                    label: Text(provider),
-                    selected: isSelected,
-                    onSelected: (_) => setState(() => _selectedProvider = provider),
-                    selectedColor: const Color(0xFFE0F2F1),
-                    labelStyle: TextStyle(
-                      color: isSelected ? const Color(0xFF00897B) : Colors.black87,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: widget.onRefresh,
-              child: filtered.isEmpty
-                  ? const Center(child: Text('No transactions found'))
-                  : ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      itemCount: filtered.length,
-                      itemBuilder: (context, index) {
-                        return TransactionListTile(item: filtered[index]);
-                      },
-                    ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// -------------------------------------------------------------
-// TAB 3: ACCOUNTS OVERVIEW
-// -------------------------------------------------------------
-class AccountsTab extends StatelessWidget {
-  final List<TransactionItem> transactions;
-
-  const AccountsTab({super.key, required this.transactions});
-
-  @override
-  Widget build(BuildContext context) {
-    final currency = NumberFormat.currency(symbol: 'KSh ', decimalDigits: 2);
-
-    final Map<String, List<TransactionItem>> grouped = {};
-    for (var tx in transactions) {
-      grouped.putIfAbsent(tx.provider, () => []).add(tx);
-    }
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Accounts & Providers', style: TextStyle(fontWeight: FontWeight.bold)),
-      ),
-      body: grouped.isEmpty
-          ? const Center(
-              child: Padding(
-                padding: EdgeInsets.all(32),
-                child: Text('No accounts detected yet. Scan your SMS inbox to discover accounts.'),
-              ),
-            )
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: grouped.entries.map((entry) {
-                final providerName = entry.key;
-                final txs = entry.value;
-
-                double totalIn = 0;
-                double totalOut = 0;
-                double? latestBalance;
-
-                for (var tx in txs) {
-                  latestBalance ??= tx.balance;
-                  if (tx.isIncome) {
-                    totalIn += tx.amount;
-                  } else {
-                    totalOut += (tx.amount + tx.fee);
-                  }
-                }
-
-                final Color badgeColor = providerName.contains('M-Pesa')
-                    ? const Color(0xFF2E7D32)
-                    : providerName.contains('Airtel')
-                        ? const Color(0xFFD32F2F)
-                        : const Color(0xFF1565C0);
-
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 16),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              children: [
-                                CircleAvatar(
-                                  backgroundColor: badgeColor.withValues(alpha: 0.12),
-                                  child: Icon(Icons.account_balance, color: badgeColor),
-                                ),
-                                const SizedBox(width: 12),
-                                Text(providerName, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.grey.shade100,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text('${txs.length} txs', style: const TextStyle(fontSize: 12)),
-                            ),
-                          ],
-                        ),
-                        const Divider(height: 24),
-                        if (latestBalance != null) ...[
-                          const Text('Latest Balance', style: TextStyle(color: Colors.grey, fontSize: 12)),
-                          const SizedBox(height: 2),
-                          Text(
-                            currency.format(latestBalance),
-                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF004D40)),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('Total In', style: TextStyle(color: Colors.grey, fontSize: 11)),
-                                  Text(currency.format(totalIn), style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.green)),
-                                ],
-                              ),
-                            ),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('Total Out', style: TextStyle(color: Colors.grey, fontSize: 11)),
-                                  Text(currency.format(totalOut), style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.redAccent)),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-    );
-  }
-}
-
-// -------------------------------------------------------------
-// TAB 4: SMS SCANNER, PERMISSION CONTROL & EXCEL DOWNLOAD
-// -------------------------------------------------------------
-class SmsScannerTab extends StatefulWidget {
-  final bool isSmsPermissionActive;
-  final VoidCallback onToggleSmsPermission;
-  final VoidCallback onScanSms;
-  final VoidCallback onDownloadExcel;
-  final String scanStatus;
-  final bool isLoading;
-  final bool Function(TransactionItem) onAdded;
-  final int transactionCount;
-
-  const SmsScannerTab({
-    super.key,
-    required this.isSmsPermissionActive,
-    required this.onToggleSmsPermission,
-    required this.onScanSms,
-    required this.onDownloadExcel,
-    required this.scanStatus,
-    required this.isLoading,
-    required this.onAdded,
-    required this.transactionCount,
-  });
-
-  @override
-  State<SmsScannerTab> createState() => _SmsScannerTabState();
-}
-
-class _SmsScannerTabState extends State<SmsScannerTab> {
-  final TextEditingController _controller = TextEditingController();
-  bool _isProcessing = false;
-  String? _manualResult;
-
-  void _extractManualText() {
-    final text = _controller.text.trim();
-    if (text.isEmpty) return;
-
-    setState(() => _isProcessing = true);
-    final parsed = FinancialMessageParser.parse(text);
-    setState(() => _isProcessing = false);
-
-    if (parsed != null) {
-      final added = widget.onAdded(parsed);
-      setState(() {
-        _manualResult = added
-            ? 'Extracted: ${parsed.provider} ${parsed.transactionType} of KSh ${parsed.amount}'
-            : 'Already saved, so it was not added again.';
-        _controller.clear();
-      });
-    } else {
-      setState(() {
-        _manualResult = 'Message was filtered out: does not meet financial criteria.';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('SMS Scanner & Controls', style: TextStyle(fontWeight: FontWeight.bold)),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // 1. Device SMS Permission & Control Card
-          Card(
-            color: widget.isSmsPermissionActive ? const Color(0xFFE0F2F1) : const Color(0xFFFFEBEE),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        widget.isSmsPermissionActive ? Icons.phonelink_ring : Icons.phonelink_erase,
-                        color: widget.isSmsPermissionActive ? const Color(0xFF00897B) : const Color(0xFFC62828),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        widget.isSmsPermissionActive ? 'SMS Reading Active' : 'SMS Reading Stopped',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    widget.isSmsPermissionActive
-                        ? 'Status: Connected to inbox\nExtracted Transactions: ${widget.transactionCount}'
-                        : 'Status: Paused / Inactive\nSMS inbox reading is currently disabled.',
-                    style: const TextStyle(fontSize: 13, color: Colors.black87),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Toggle Button: "Stop SMS Reading" vs "Enable SMS Reading"
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: widget.onToggleSmsPermission,
-                          icon: Icon(
-                            widget.isSmsPermissionActive ? Icons.stop_circle_outlined : Icons.play_circle_filled,
-                          ),
-                          label: Text(
-                            widget.isSmsPermissionActive ? 'Stop SMS Reading' : 'Enable SMS Reading',
-                          ),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: widget.isSmsPermissionActive ? const Color(0xFFC62828) : const Color(0xFF00897B),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  // Secondary action when active: Scan inbox
-                  if (widget.isSmsPermissionActive) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: widget.isLoading ? null : widget.onScanSms,
-                            icon: widget.isLoading
-                                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                                : const Icon(Icons.sync),
-                            label: Text(widget.isLoading ? 'Scanning...' : 'Scan Device SMS Inbox'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-
-                  const SizedBox(height: 10),
-                  // App Settings link
-                  InkWell(
-                    onTap: () => NativeSmsService.openAppSettings(),
-                    child: const Text(
-                      'Manage Android system permissions in Device Settings →',
-                      style: TextStyle(color: Color(0xFF00796B), fontSize: 12, decoration: TextDecoration.underline),
-                    ),
-                  ),
-
-                  if (widget.scanStatus.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      widget.scanStatus,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF004D40)),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // 2. Download Excel Document Card
-          Card(
-            color: const Color(0xFFE8F5E9),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: const [
-                      Icon(Icons.table_view, color: Color(0xFF2E7D32), size: 28),
-                      SizedBox(width: 10),
-                      Text('Download Excel Document', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Export all extracted transactions into an Excel (.xlsx) file with detailed fields (ID, Provider, Amount, Fee, Balance, Recipient, Date, Time).',
-                    style: TextStyle(fontSize: 13, color: Colors.black87),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: widget.onDownloadExcel,
-                    icon: const Icon(Icons.file_download),
-                    label: const Text('Download Excel (.xlsx)'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF2E7D32),
-                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // 3. Manual SMS Input Card
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Manual SMS Input (Optional)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _controller,
-                    maxLines: 4,
-                    decoration: InputDecoration(
-                      hintText: 'Paste a specific SMS here to parse and save...',
-                      filled: true,
-                      fillColor: Colors.grey.shade50,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: _isProcessing ? null : _extractManualText,
-                    icon: const Icon(Icons.bolt),
-                    label: const Text('Parse SMS'),
-                    style: FilledButton.styleFrom(backgroundColor: const Color(0xFF00897B)),
-                  ),
-                  if (_manualResult != null) ...[
-                    const SizedBox(height: 10),
-                    Text(_manualResult!, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// -------------------------------------------------------------
-// REUSABLE TRANSACTION TILE & MODAL
-// -------------------------------------------------------------
-class TransactionListTile extends StatelessWidget {
-  final TransactionItem item;
-
-  const TransactionListTile({super.key, required this.item});
-
-  @override
-  Widget build(BuildContext context) {
-    final currency = NumberFormat.currency(symbol: 'KSh ', decimalDigits: 2);
-    final party = item.recipient ?? item.sender ?? item.provider;
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        onTap: () => _showDetailsModal(context),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        leading: CircleAvatar(
-          backgroundColor: item.isIncome ? const Color(0xFFE8F5E9) : const Color(0xFFFFEBEE),
-          child: Icon(
-            item.isIncome ? Icons.arrow_downward : Icons.arrow_upward,
-            color: item.isIncome ? Colors.green : Colors.redAccent,
-          ),
-        ),
-        title: Text(party, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-        subtitle: Text(
-          '${item.provider} • ${item.transactionType}${item.date != null ? " • ${item.date}" : ""}',
-          style: const TextStyle(fontSize: 12, color: Colors.grey),
-        ),
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(
-              '${item.isIncome ? "+" : "-"}${currency.format(item.amount)}',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 14,
-                color: item.isIncome ? Colors.green : Colors.black87,
-              ),
-            ),
-            if (item.fee > 0)
-              Text('Fee: KSh ${item.fee}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showDetailsModal(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.all(20),
-          child: ListView(
-            shrinkWrap: true,
+      bottomNavigationBar: SafeArea(
+        child: Container(
+          height: 68,
+          margin: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          decoration: const ShapeDecoration(gradient: Brand.gradient, shape: StadiumBorder()),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              Text(
-                '${item.provider} - ${item.transactionType}',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              _detailRow('Transaction Code', item.transactionId ?? 'N/A'),
-              _detailRow('Amount', 'KSh ${item.amount}'),
-              _detailRow('Fee', 'KSh ${item.fee}'),
-              if (item.balance != null) _detailRow('New Balance', 'KSh ${item.balance}'),
-              if (item.recipient != null) _detailRow('Recipient', item.recipient!),
-              if (item.sender != null) _detailRow('Sender', item.sender!),
-              if (item.phone != null) _detailRow('Phone', item.phone!),
-              if (item.accountNumber != null) _detailRow('Account No', item.accountNumber!),
-              if (item.date != null) _detailRow('Date / Time', '${item.date} ${item.time ?? ""}'),
-              const Divider(height: 24),
-              const Text('Original SMS Message:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  item.rawText.isEmpty ? 'Not available. The SMS stays on the phone that received it.' : item.rawText,
-                  style: const TextStyle(fontSize: 12, color: Colors.black87),
-                ),
-              ),
+              _navButton(0, Icons.home_outlined, 'Dashboard'),
+              _navButton(1, Icons.receipt_long_outlined, 'Transactions'),
+              _navButton(2, Icons.account_balance_wallet_outlined, 'Accounts'),
+              _navButton(3, Icons.sms_outlined, 'SMS scanner'),
             ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
-  Widget _detailRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: const TextStyle(color: Colors.grey, fontSize: 13)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-        ],
+  Widget _navButton(int index, IconData icon, String label) {
+    final selected = index == _currentIndex;
+    return Semantics(
+      selected: selected,
+      child: IconButton(
+        icon: Icon(icon, size: 24),
+        tooltip: label,
+        onPressed: () => setState(() {
+          _categoryFilter = null;
+          _providerFilter = null;
+          _currentIndex = index;
+        }),
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(50),
+          foregroundColor: selected ? Brand.lime : Colors.white,
+          backgroundColor: selected ? const Color(0x2EFFFFFF) : Colors.transparent,
+        ),
       ),
     );
   }

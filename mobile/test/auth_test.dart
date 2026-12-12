@@ -195,7 +195,7 @@ void main() {
       await submit(tester, {'password': 'quiet copper window'});
       expect(app, findsOneWidget);
       expect(find.text('JANE WANJIKU'), findsNothing);
-      await tester.tap(find.byTooltip('Refresh SMS'));
+      await tester.tap(find.text('Scan SMS'));
       await settle(tester);
       expect(find.textContaining('linked to another PesaFlow account'), findsOneWidget);
       expect(find.text('JANE WANJIKU'), findsNothing);

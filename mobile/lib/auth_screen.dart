@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'auth.dart';
 import 'main.dart';
+import 'theme.dart';
 
 /// Shows the app only while someone is signed in, and starts it afresh for each account.
 class AuthGate extends StatefulWidget {
@@ -146,7 +147,7 @@ class _AuthScreenState extends State<AuthScreen> {
       decoration: InputDecoration(
         labelText: label,
         helperText: helper,
-        border: const OutlineInputBorder(),
+        helperMaxLines: 2,
         suffixIcon: IconButton(
           tooltip: _showPassword ? 'Hide password' : 'Show password',
           icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
@@ -158,90 +159,128 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: AutofillGroup(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'PesaFlow',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Color(0xFF00897B)),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: Brand.deep,
+        body: DecoratedBox(
+          decoration: const BoxDecoration(gradient: Brand.gradient),
+          child: Column(
+            children: [
+              SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(28, 36, 28, 32),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 52,
+                        height: 52,
+                        decoration: const BoxDecoration(color: Brand.lime, shape: BoxShape.circle),
+                        child: const Icon(Icons.swap_vert_rounded, color: Brand.deep, size: 28),
+                      ),
+                      const SizedBox(width: 14),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'PesaFlow',
+                              style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w700),
+                            ),
+                            Text('Your mobile money, in one place', style: TextStyle(color: Color(0xCCFFFFFF))),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 24),
-                  Text(
-                    _isSignUp ? 'Create your account' : 'Sign in',
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 20),
-                  if (_isSignUp) ...[
-                    TextField(
-                      key: const Key('userName'),
-                      controller: _userName,
-                      maxLength: 50,
-                      textCapitalization: TextCapitalization.words,
-                      textInputAction: TextInputAction.next,
-                      autofillHints: const [AutofillHints.name],
-                      decoration: const InputDecoration(
-                        labelText: 'User name',
-                        counterText: '',
-                        border: OutlineInputBorder(),
+                ),
+              ),
+              Expanded(
+                child: Material(
+                  color: Colors.white,
+                  clipBehavior: Clip.antiAlias,
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(36)),
+                  child: SafeArea(
+                    top: false,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
+                      child: AutofillGroup(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              _isSignUp ? 'Create your account' : 'Welcome back',
+                              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 24),
+                            if (_isSignUp) ...[
+                              TextField(
+                                key: const Key('userName'),
+                                controller: _userName,
+                                maxLength: 50,
+                                textCapitalization: TextCapitalization.words,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.name],
+                                decoration: const InputDecoration(
+                                  labelText: 'User name',
+                                  counterText: '',
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            TextField(
+                              key: const Key('phone'),
+                              controller: _phone,
+                              keyboardType: TextInputType.phone,
+                              textInputAction: TextInputAction.next,
+                              autofillHints: const [AutofillHints.telephoneNumber],
+                              decoration: const InputDecoration(
+                                labelText: 'Phone number',
+                                hintText: '0712 345 678',
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            _passwordField(
+                              'password',
+                              'Password',
+                              _password,
+                              helper: _isSignUp ? 'At least $minPasswordLength characters. A few random words work well.' : null,
+                              last: !_isSignUp,
+                            ),
+                            if (_isSignUp) ...[
+                              const SizedBox(height: 12),
+                              _passwordField('confirmPassword', 'Confirm password', _confirmPassword),
+                              const SizedBox(height: 12),
+                              const Text(
+                                'Amounts, names, phone numbers, balances and dates from your transactions are backed up to your '
+                                'account. The SMS messages themselves stay on this phone.',
+                                style: TextStyle(fontSize: 12, color: Brand.muted),
+                              ),
+                            ],
+                            if (_message != null) ...[
+                              const SizedBox(height: 16),
+                              Text(_message!, style: const TextStyle(fontWeight: FontWeight.w600)),
+                            ],
+                            const SizedBox(height: 20),
+                            FilledButton(
+                              key: const Key('submit'),
+                              onPressed: _busy ? null : _submit,
+                              child: Text(_busy ? 'Please wait...' : (_isSignUp ? 'Sign up' : 'Sign in')),
+                            ),
+                            TextButton(
+                              key: const Key('switchMode'),
+                              onPressed: _busy ? null : () => _switchMode(),
+                              child: Text(_isSignUp ? 'Already have an account? Sign in' : 'No account? Sign up'),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 12),
-                  ],
-                  TextField(
-                    key: const Key('phone'),
-                    controller: _phone,
-                    keyboardType: TextInputType.phone,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [AutofillHints.telephoneNumber],
-                    decoration: const InputDecoration(
-                      labelText: 'Phone number',
-                      hintText: '0712 345 678',
-                      border: OutlineInputBorder(),
-                    ),
                   ),
-                  const SizedBox(height: 12),
-                  _passwordField(
-                    'password',
-                    'Password',
-                    _password,
-                    helper: _isSignUp ? 'At least $minPasswordLength characters. A few random words work well.' : null,
-                    last: !_isSignUp,
-                  ),
-                  if (_isSignUp) ...[
-                    const SizedBox(height: 12),
-                    _passwordField('confirmPassword', 'Confirm password', _confirmPassword),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Amounts, names, phone numbers, balances and dates from your transactions are backed up to your '
-                      'account. The SMS messages themselves stay on this phone.',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                  ],
-                  if (_message != null) ...[
-                    const SizedBox(height: 16),
-                    Text(_message!, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  ],
-                  const SizedBox(height: 20),
-                  FilledButton(
-                    key: const Key('submit'),
-                    onPressed: _busy ? null : _submit,
-                    child: Text(_busy ? 'Please wait...' : (_isSignUp ? 'Sign up' : 'Sign in')),
-                  ),
-                  TextButton(
-                    key: const Key('switchMode'),
-                    onPressed: _busy ? null : () => _switchMode(),
-                    child: Text(_isSignUp ? 'Already have an account? Sign in' : 'No account? Sign up'),
-                  ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),

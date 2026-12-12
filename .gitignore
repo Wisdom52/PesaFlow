@@ -54,5 +54,6 @@ logs/
 # Local tool settings
 .claude/settings.local.json
 
-# Personal design notes
+# Personal design notes and inspiration images
 redisign.docx
+inspo/
