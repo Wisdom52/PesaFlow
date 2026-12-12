@@ -4,15 +4,18 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent, AuthState;
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import 'account_screen.dart';
+import 'auth.dart';
+import 'auth_screen.dart';
 import 'cloud_sync.dart';
 import 'excel_export.dart';
+import 'secure_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await CloudSync.init();
+  await Auth.init();
   runApp(const PesaFlowApp());
 }
 
@@ -39,7 +42,7 @@ class PesaFlowApp extends StatelessWidget {
           color: Colors.white,
         ),
       ),
-      home: const MainNavigationScreen(),
+      home: const AuthGate(),
     );
   }
 }
@@ -99,14 +102,8 @@ class NativeSmsService {
     }
   }
 
-  static Future<void> saveTransactions(List<TransactionItem> items) async {
-    try {
-      final jsonStr = jsonEncode(items.map((e) => e.toJson()).toList());
-      await _channel.invokeMethod('saveTransactions', {'data': jsonStr});
-    } catch (_) {}
-  }
-
-  static Future<List<TransactionItem>> loadTransactions() async {
+  /// Transactions saved by versions without accounts, where they were not encrypted.
+  static Future<List<TransactionItem>> loadOldTransactions() async {
     try {
       final res = await _channel.invokeMethod<String>('loadTransactions');
       if (res == null || res.isEmpty || res == '[]') return [];
@@ -116,6 +113,8 @@ class NativeSmsService {
       return [];
     }
   }
+
+  static Future<void> clearOldTransactions() => _channel.invokeMethod('saveTransactions', {'data': '[]'});
 }
 
 // -------------------------------------------------------------
@@ -561,7 +560,10 @@ List<TransactionItem> mergeTransactions(
 // MAIN NAVIGATION & APP STATE
 // -------------------------------------------------------------
 class MainNavigationScreen extends StatefulWidget {
-  const MainNavigationScreen({super.key});
+  /// The signed-in account. Everything shown and saved here belongs to it.
+  final String userId;
+
+  const MainNavigationScreen({super.key, required this.userId});
 
   @override
   State<MainNavigationScreen> createState() => _MainNavigationScreenState();
@@ -574,7 +576,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   bool _isSmsPermissionActive = false;
   String _scanStatus = '';
   final ValueNotifier<String> _syncStatus = ValueNotifier('');
-  StreamSubscription<AuthState>? _authSubscription;
   Future<void> _lastSync = Future.value();
 
   @override
@@ -585,14 +586,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   void dispose() {
-    _authSubscription?.cancel();
     _syncStatus.dispose();
     super.dispose();
   }
 
   Future<void> _checkPermissionAndInit() async {
-    final granted = await NativeSmsService.hasPermission();
-    final saved = await NativeSmsService.loadTransactions();
+    final mayReadInbox = await _mayReadInbox();
+    final granted = mayReadInbox && await NativeSmsService.hasPermission();
+    var saved = await SecureStore.loadTransactions(widget.userId);
+    if (mayReadInbox) saved = await _moveOldTransactions(saved);
     if (!mounted) return;
 
     setState(() {
@@ -600,12 +602,35 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _transactions = saved;
     });
 
-    // Listen only once the saved list is loaded. This also reports an existing sign-in.
-    _authSubscription = CloudSync.authChanges.listen(_onAuthChange, onError: (_) {});
-
     if (granted && _transactions.isEmpty) {
       _scanDeviceSms();
+    } else {
+      _syncToCloud();
     }
+  }
+
+  /// This phone's inbox holds one person's messages, so only one account may read it.
+  Future<bool> _mayReadInbox() async {
+    try {
+      final owner = await SecureStore.inboxOwner();
+      return owner == null || owner == widget.userId;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Moves what was saved before accounts existed into the account that reads this phone's
+  /// inbox, where it came from. Items without SMS text belonged to an earlier cloud account.
+  Future<List<TransactionItem>> _moveOldTransactions(List<TransactionItem> saved) async {
+    final old = (await NativeSmsService.loadOldTransactions()).where((tx) => tx.rawText.isNotEmpty).toList();
+    if (old.isEmpty) return saved;
+    final merged = mergeTransactions(saved, old);
+    await SecureStore.setInboxOwner(widget.userId);
+    await SecureStore.saveTransactions(widget.userId, merged);
+    if ((await SecureStore.loadTransactions(widget.userId)).length == merged.length) {
+      await NativeSmsService.clearOldTransactions();
+    }
+    return merged;
   }
 
   // Toggle SMS Reading Permission / Active State
@@ -629,6 +654,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       );
     } else {
       // User wants to ENABLE / REQUEST SMS reading
+      if (!await _mayReadInbox()) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+              "This phone's SMS messages are linked to another PesaFlow account. "
+              'That account can unlink them on its Account screen.',
+            ),
+          ));
+        }
+        return;
+      }
       final systemGranted = await NativeSmsService.hasPermission();
       if (!systemGranted) {
         final requested = await NativeSmsService.requestPermission();
@@ -647,6 +683,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           return;
         }
       }
+      if (!mounted) return;
 
       setState(() {
         _isSmsPermissionActive = true;
@@ -659,9 +696,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   Future<void> _scanDeviceSms() async {
     if (!_isSmsPermissionActive) {
+      // Starts a scan itself once reading is enabled
       await _toggleSmsPermission();
-      if (!_isSmsPermissionActive) return;
+      return;
     }
+    if (!await _mayReadInbox() || !mounted) return;
 
     setState(() {
       _isLoading = true;
@@ -669,7 +708,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     });
 
     try {
+      await SecureStore.setInboxOwner(widget.userId);
       final rawMessages = await NativeSmsService.readSmsMessages(limit: 500);
+      if (!mounted) return;
 
       setState(() {
         _scanStatus = 'Processing ${rawMessages.length} messages...';
@@ -698,25 +739,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       });
 
       // Save locally on device
-      await NativeSmsService.saveTransactions(_transactions);
+      await SecureStore.saveTransactions(widget.userId, _transactions);
 
       unawaited(_syncToCloud());
     } catch (e) {
-      setState(() => _scanStatus = 'Scan error: $e');
+      if (mounted) setState(() => _scanStatus = 'Scan error: $e');
     } finally {
       if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  void _onAuthChange(AuthState state) {
-    if (state.event == AuthChangeEvent.signedOut) {
-      // Items without SMS text exist only in that account, so they leave with it.
-      setState(() => _transactions = _transactions.where((tx) => tx.rawText.isNotEmpty).toList());
-      NativeSmsService.saveTransactions(_transactions);
-      _syncStatus.value = '';
-    } else if (state.session != null &&
-        (state.event == AuthChangeEvent.signedIn || state.event == AuthChangeEvent.initialSession)) {
-      _syncToCloud();
     }
   }
 
@@ -724,29 +753,41 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   Future<void> _syncToCloud() => _lastSync = _lastSync.then((_) => _runSync());
 
   Future<void> _runSync() async {
-    final userId = CloudSync.user?.id;
-    if (userId == null || !mounted) return;
+    if (!mounted || Auth.userId != widget.userId) return;
     _syncStatus.value = 'Syncing...';
     try {
-      final cloudItems = await CloudSync.sync(_transactions);
+      final cloudItems = await CloudSync.sync(widget.userId, _transactions);
       // Signed out, or changed account, while syncing
-      if (!mounted || CloudSync.user?.id != userId) return;
+      if (!mounted || Auth.userId != widget.userId) return;
       setState(() => _transactions = mergeTransactions(_transactions, cloudItems));
-      await NativeSmsService.saveTransactions(_transactions);
+      await SecureStore.saveTransactions(widget.userId, _transactions);
       _syncStatus.value =
           '${cloudItems.length} transactions backed up at ${DateFormat('HH:mm').format(DateTime.now())}.';
     } catch (e) {
-      debugPrint('Cloud sync failed: $e');
-      if (mounted && CloudSync.user?.id == userId) {
-        _syncStatus.value = 'Backup failed. Your transactions are still saved on this phone.';
-      }
+      debugPrint('Cloud sync failed: ${e is PostgrestException ? '${e.code} ${e.message}' : e.runtimeType}');
+      if (mounted) _syncStatus.value = 'Backup failed. Your transactions are still saved on this phone.';
     }
   }
 
-  void _openAccount() {
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => AccountScreen(syncStatus: _syncStatus, onSync: _syncToCloud),
+  Future<void> _openAccount() async {
+    final ownsInbox = await _mayReadInbox() && await SecureStore.inboxOwner() != null;
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => AccountScreen(
+        syncStatus: _syncStatus,
+        onSync: _syncToCloud,
+        onUnlinkSms: ownsInbox ? _unlinkSms : null,
+      ),
     ));
+  }
+
+  Future<void> _unlinkSms() async {
+    await SecureStore.setInboxOwner(null);
+    if (!mounted) return;
+    setState(() {
+      _isSmsPermissionActive = false;
+      _scanStatus = "This phone's SMS messages are no longer linked to your account.";
+    });
   }
 
   // Build the spreadsheet on the phone, save it to Downloads and open it
@@ -772,7 +813,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     setState(() {
       _transactions.insert(0, item);
     });
-    NativeSmsService.saveTransactions(_transactions);
+    SecureStore.saveTransactions(widget.userId, _transactions);
     _syncToCloud();
     return true;
   }
@@ -896,8 +937,8 @@ class DashboardTab extends StatelessWidget {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.cloud_outlined),
-            tooltip: 'Cloud backup',
+            icon: const Icon(Icons.account_circle_outlined),
+            tooltip: 'Account',
             onPressed: onOpenAccount,
           ),
           IconButton(

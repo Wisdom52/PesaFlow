@@ -4,7 +4,8 @@
 
 It reads SMS messages from the phone, filters out personal messages using a 3-layer filter, extracts structured financial details (Transaction ID, Amount, Fee, Balance, Recipient, Sender, Date, Time), and shows the financial activity in a dashboard with one-tap Excel export.
 
-> 🔒 **Your SMS messages stay on your phone.** All parsing happens on the device with rule-based extractors, with no AI service involved. The app works fully offline without an account. If you choose to sign in, the extracted fields (amounts, names, phone numbers, balances, dates) are backed up to Supabase, but the SMS text is not.
+> 🔒 **Your SMS messages stay on your phone.** All parsing happens on the device with rule-based extractors, with no AI service involved. Everyone signs in to their own account. The extracted fields (amounts, names, phone numbers, balances, dates) are backed up to that account in Supabase, but the SMS text is not. Once signed in, the app also works offline.
+
 
 ---
 
@@ -19,7 +20,8 @@ The mobile client is built natively with **Flutter** (Dart + Kotlin) and feature
   2. **Filter B (Financial Keywords):** Requires action verbs (`Sent`, `Received`, `Paid`, `Withdrawn`, `Bought`, `Balance`, `Debited`, `Credited`, `Confirmed`, `Paybill`).
   3. **Filter C (Currency & Pattern Validation):** Validates currency markers (`KSh`, `KES`, `USD`) and numerical amounts. Personal texts, OTP codes, and family messages are discarded immediately.
 * **Excel Export (.xlsx):** One-tap export, built on the phone so it works offline. Saves the spreadsheet directly into the phone's **Downloads** folder (`MediaStore.Downloads`) and triggers Android's "Open With" dialog (Microsoft Excel, Google Sheets, Drive).
-* **Cloud Backup (optional):** Sign in with email and password to back up transactions to Supabase and restore them on another phone. Open it with the cloud icon on the Dashboard.
+* **Private Accounts:** Nothing is shown until you sign in with your phone number and password. Each account sees only its own transactions.
+* **Cloud Backup:** Transactions are backed up to your account and restored when you sign in on another phone.
 * **Core Tabs:**
   * **📊 Dashboard:** Total Net Flow, Total Received (Green), Total Sent (Red), transaction count, and recent transactions.
   * **📋 Transactions:** Real-time search by contact, amount, or transaction ID, with provider filter chips (`All`, `M-Pesa`, `Airtel Money`, `Bank`) and detailed bottom sheet view.
@@ -36,7 +38,24 @@ The app talks directly to [Supabase](https://supabase.com); there is no separate
 
 * **Table:** `transactions`, created by the SQL in [`supabase/migrations`](supabase/migrations).
 * **Access:** Row Level Security lets each signed-in user read and change only their own rows.
-* **Syncing:** Runs after sign-in, after each inbox scan, after a manual entry, and with **Sync now**. Syncing again does not create duplicates.
+* **Syncing:** Runs when the app opens, after each inbox scan, after a manual entry, and with **Sync now**. Syncing again does not create duplicates.
+
+---
+
+## 🔐 Accounts & Security
+
+* **Sign up:** User name, phone number and password. After signing up, you sign in with the phone number and password. No SMS is sent, so no SMS service is needed.
+* **Unverified numbers:** The app does not check that a phone number belongs to the person who registers it.
+* **Passwords:** At least 12 characters. Supabase stores them hashed, never as readable text.
+* **Forgotten passwords:** There is no self-service reset, because that needs SMS codes. The project owner can set a new password in the Supabase SQL Editor, after checking who is asking:
+  ```sql
+  update auth.users
+  set encrypted_password = extensions.crypt('new password', extensions.gen_salt('bf', 10))
+  where phone = '254712345678';
+  ```
+* **On the phone:** The session and each account's transactions are stored separately and encrypted, and are left out of Android backups.
+* **Shared phones:** An SMS inbox holds one person's messages, so only the first account to scan it can read it. That account can unlink the phone on its **Account** screen. If it can no longer sign in, clear the app's data in Android settings.
+* **Excel files:** Exports are ordinary, unencrypted files in Downloads. Anyone using the phone can open them.
 
 ---
 
@@ -45,15 +64,25 @@ The app talks directly to [Supabase](https://supabase.com); there is no separate
 ### 1. Prerequisites
 * Flutter SDK with Dart 3.13.7 or newer
 * An Android phone with USB debugging enabled
-* A free Supabase account, only if you want cloud backup
+* A free Supabase account
 
-### 2. Set Up Supabase (optional)
+### 2. Set Up Supabase
 1. Create a project at [supabase.com/dashboard](https://supabase.com/dashboard).
 2. Open **SQL Editor**, paste the contents of [`supabase/migrations/20261212000000_create_transactions.sql`](supabase/migrations/20261212000000_create_transactions.sql) and run it once.
 3. Copy `mobile/supabase.example.json` to `mobile/supabase.json`, then fill in the project URL and **publishable** key from the project's API settings. Git ignores this file.
 
    ⚠️ Never put the **secret** (`service_role`) key in the app. It bypasses Row Level Security.
-4. New accounts must confirm their email by default. Supabase's built-in email service is for testing only, so set up custom SMTP in the project's authentication settings before giving the app to other people. While developing, you can turn off email confirmation instead.
+4. In **Authentication**, set up sign-in. Menu names may differ slightly:
+
+   | Setting | Value |
+   |---|---|
+   | Phone provider | On |
+   | Enable phone confirmations | **Off**, so that no SMS is sent |
+   | Email provider | Off, because the app does not use it |
+   | Minimum password length | 12 |
+   | Leaked password protection | On, if your Supabase plan includes it |
+
+   If the Phone provider form insists on SMS provider details, enter any placeholder text. They are not used while phone confirmations are off.
 
 ### 3. Run the App
 ```bash
@@ -61,7 +90,7 @@ cd mobile
 flutter pub get
 flutter run --dart-define-from-file=supabase.json
 ```
-Without Supabase, use plain `flutter run`. The app then keeps everything on the phone.
+The app cannot be used without these settings, because every screen needs a signed-in account.
 
 ### 4. Run the Tests
 ```bash
