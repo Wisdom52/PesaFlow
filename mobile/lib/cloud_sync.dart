@@ -49,6 +49,7 @@ class CloudSync {
         'phone': item.phone,
         'account_number': item.accountNumber,
         'category': item.category,
+        'user_category': item.userCategory,
         'date_str': item.date,
         'time_str': item.time,
         'occurred_at': item.createdAt.toUtc().toIso8601String(),

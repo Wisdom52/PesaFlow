@@ -1,22 +1,35 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../categories.dart';
 import '../main.dart';
 import '../theme.dart';
 
 /// One transaction in a list. Tapping it shows all its details.
 class TransactionListTile extends StatelessWidget {
   final TransactionItem item;
+  final CategoryActions? categoryActions;
 
-  const TransactionListTile({super.key, required this.item});
+  /// Shows the time instead of the date, for lists already headed by dates.
+  final bool showTime;
+
+  const TransactionListTile({super.key, required this.item, this.categoryActions, this.showTime = false});
 
   String get _amount => '${item.isIncome ? '+' : '-'}${money.format(item.amount)}';
 
   Color get _amountColor => item.isIncome ? Brand.green : Brand.ink;
 
+  IconData get _icon => item.isIncome ? Icons.south_west_rounded : Icons.north_east_rounded;
+
   @override
   Widget build(BuildContext context) {
-    final details = [item.provider, item.date ?? DateFormat('d/M/yy').format(item.createdAt)].join(' • ');
+    final details = [
+      if (item.userCategory != null) item.userCategory!,
+      item.provider,
+      showTime
+          ? item.time ?? DateFormat('h:mm a').format(item.createdAt)
+          : item.date ?? DateFormat('d/M/yy').format(item.createdAt),
+    ].join(' • ');
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -33,7 +46,7 @@ class TransactionListTile extends StatelessWidget {
             padding: const EdgeInsets.all(14),
             child: Row(
               children: [
-                MintIcon(categoryIcon(item.category), size: 44),
+                MintIcon(_icon, size: 44),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -77,6 +90,20 @@ class TransactionListTile extends StatelessWidget {
     );
   }
 
+  Future<void> _chooseCategory(BuildContext context) async {
+    final actions = categoryActions!;
+    final choice = await pickCategory(context, item, actions);
+    if (choice == null || choice.single == item.userCategory || !context.mounted) return;
+    Navigator.pop(context); // The details sheet, which still shows the old category
+    actions.assign(item, choice.single);
+    final category = choice.single;
+    if (category == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Category removed')));
+    } else {
+      await offerRule(context, item, category, actions);
+    }
+  }
+
   void _showDetails(BuildContext context) {
     final rows = {
       'Type': item.transactionType,
@@ -101,7 +128,7 @@ class TransactionListTile extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
           child: Column(
             children: [
-              MintIcon(categoryIcon(item.category), size: 60),
+              MintIcon(_icon, size: 60),
               const SizedBox(height: 14),
               Text(
                 _amount,
@@ -109,7 +136,23 @@ class TransactionListTile extends StatelessWidget {
                 style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: _amountColor),
               ),
               const SizedBox(height: 10),
-              Pill(item.category, background: Brand.mint, foreground: Brand.deep),
+              if (categoryActions == null)
+                Pill(item.userCategory ?? 'No category', background: Brand.mint, foreground: Brand.deep)
+              else
+                ActionChip(
+                  avatar: Icon(
+                    item.userCategory == null ? Icons.add_rounded : Icons.edit_outlined,
+                    size: 16,
+                    color: Brand.deep,
+                  ),
+                  label: Text(item.userCategory ?? 'Add category'),
+                  tooltip: 'Change category',
+                  backgroundColor: Brand.mint,
+                  side: BorderSide.none,
+                  shape: const StadiumBorder(),
+                  labelStyle: const TextStyle(color: Brand.deep, fontWeight: FontWeight.w600),
+                  onPressed: () => _chooseCategory(context),
+                ),
               const SizedBox(height: 20),
               for (final MapEntry(:key, :value) in rows.entries)
                 if (value != null && value.isNotEmpty)

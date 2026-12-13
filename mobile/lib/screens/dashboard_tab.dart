@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../categories.dart';
 import '../main.dart';
 import '../theme.dart';
 import 'transaction_tile.dart';
@@ -15,6 +16,7 @@ class DashboardTab extends StatelessWidget {
   final VoidCallback onOpenAccount;
   final VoidCallback onSeeAll;
   final ValueChanged<String> onOpenCategory;
+  final CategoryActions categoryActions;
   final bool isLoading;
 
   const DashboardTab({
@@ -28,6 +30,7 @@ class DashboardTab extends StatelessWidget {
     required this.onOpenAccount,
     required this.onSeeAll,
     required this.onOpenCategory,
+    required this.categoryActions,
     required this.isLoading,
   });
 
@@ -63,7 +66,7 @@ class DashboardTab extends StatelessWidget {
                   Column(
                     children: [
                       _header(context, received - spent),
-                      Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: _categories()),
+                      Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: _categories(context)),
                     ],
                   ),
                 ],
@@ -73,7 +76,7 @@ class DashboardTab extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (!isSmsPermissionActive) ...[_smsOffCard(), const SizedBox(height: 16)],
+                    if (!isSmsPermissionActive) ...[_turnOnSmsButton(), const SizedBox(height: 16)],
                     _flowCard(received, spent, fees),
                     const SizedBox(height: 24),
                     Row(
@@ -105,7 +108,7 @@ class DashboardTab extends StatelessWidget {
                         ),
                       )
                     else
-                      for (final tx in transactions.take(10)) TransactionListTile(item: tx),
+                      for (final tx in transactions.take(10)) TransactionListTile(item: tx, categoryActions: categoryActions),
                   ],
                 ),
               ),
@@ -203,51 +206,62 @@ class DashboardTab extends StatelessWidget {
     );
   }
 
-  Widget _categories() {
-    final entries = categories.entries.toList();
-    Widget row(int start) => Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final MapEntry(key: name, value: (label, icon)) in entries.skip(start).take(4))
-              Expanded(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => onOpenCategory(name),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Column(
-                      children: [
-                        MintIcon(icon, size: 54),
-                        const SizedBox(height: 8),
-                        Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-                        ),
-                      ],
-                    ),
-                  ),
+  Widget _categories(BuildContext context) {
+    final uncategorized = transactions.where((tx) => tx.userCategory == null).length;
+    Widget tile(Widget avatar, String label, String? count, VoidCallback onTap) => InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              children: [
+                avatar,
+                const SizedBox(height: 8),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
                 ),
-              ),
-          ],
+                Text(count ?? '', style: const TextStyle(fontSize: 11, color: Brand.muted)),
+              ],
+            ),
+          ),
         );
+
+    final tiles = [
+      tile(const CategoryAvatar(null, size: 54), 'No category', '$uncategorized', () => onOpenCategory(noCategory)),
+      for (final category in categoryActions.names())
+        tile(CategoryAvatar(category, size: 54), category, '${categoryActions.count(category)}',
+            () => onOpenCategory(category)),
+      tile(const MintIcon(Icons.add_rounded, size: 54), 'New', null, () => createCategory(context, categoryActions)),
+    ];
 
     return Material(
       color: Colors.transparent,
       child: BrandCard(
-        padding: const EdgeInsets.fromLTRB(12, 18, 12, 12),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
-              padding: EdgeInsets.only(left: 8, bottom: 10),
-              child: Text('Categories', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            Row(
+              children: [
+                const Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(left: 8),
+                    child: Text('Categories', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+                TextButton(onPressed: () => manageCategories(context, categoryActions), child: const Text('Edit')),
+              ],
             ),
-            Material(
-              color: Colors.transparent,
-              child: Column(children: [row(0), const SizedBox(height: 6), row(4)]),
-            ),
+            for (var start = 0; start < tiles.length; start += 4)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = start; i < start + 4; i++) Expanded(child: i < tiles.length ? tiles[i] : const SizedBox()),
+                ],
+              ),
           ],
         ),
       ),
@@ -284,31 +298,13 @@ class DashboardTab extends StatelessWidget {
     );
   }
 
-  Widget _smsOffCard() {
-    return BrandCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              MintIcon(Icons.sms_outlined, size: 44),
-              SizedBox(width: 14),
-              Expanded(
-                child: Text('SMS reading is off', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Turn it on to pick up transactions from your mobile money messages.',
-            style: TextStyle(color: Brand.muted),
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(onPressed: onToggleSmsPermission, child: const Text('Turn on SMS reading')),
-          ),
-        ],
+  Widget _turnOnSmsButton() {
+    return SizedBox(
+      width: double.infinity,
+      child: FilledButton.icon(
+        onPressed: onToggleSmsPermission,
+        icon: const Icon(Icons.sms_outlined, size: 20),
+        label: const Text('Turn on SMS reading'),
       ),
     );
   }

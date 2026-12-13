@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../main.dart';
 import '../theme.dart';
 
-/// SMS reading controls, Excel export and adding a message by hand.
+/// SMS reading controls and Excel export.
 class SmsScannerTab extends StatefulWidget {
   final bool isSmsPermissionActive;
   final VoidCallback onToggleSmsPermission;
@@ -11,7 +11,6 @@ class SmsScannerTab extends StatefulWidget {
   final VoidCallback onDownloadExcel;
   final String scanStatus;
   final bool isLoading;
-  final bool Function(TransactionItem) onAdded;
   final int transactionCount;
 
   const SmsScannerTab({
@@ -22,7 +21,6 @@ class SmsScannerTab extends StatefulWidget {
     required this.onDownloadExcel,
     required this.scanStatus,
     required this.isLoading,
-    required this.onAdded,
     required this.transactionCount,
   });
 
@@ -31,34 +29,6 @@ class SmsScannerTab extends StatefulWidget {
 }
 
 class _SmsScannerTabState extends State<SmsScannerTab> {
-  final _controller = TextEditingController();
-  String? _manualResult;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _addManually() {
-    final text = _controller.text.trim();
-    if (text.isEmpty) return;
-    FocusScope.of(context).unfocus();
-
-    final parsed = FinancialMessageParser.parse(text);
-    final added = parsed != null && widget.onAdded(parsed);
-    setState(() {
-      if (parsed == null) {
-        _manualResult = 'This does not look like a transaction message, so it was not added.';
-        return;
-      }
-      _controller.clear();
-      _manualResult = added
-          ? 'Added: ${parsed.provider} ${parsed.transactionType}, ${money.format(parsed.amount)}'
-          : 'This transaction is already saved.';
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -83,28 +53,6 @@ class _SmsScannerTabState extends State<SmsScannerTab> {
                   icon: const Icon(Icons.file_download_outlined, size: 20),
                   label: const Text('Download spreadsheet'),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          BrandCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const _CardTitle(Icons.edit_note_rounded, 'Add a message', 'Paste a transaction SMS to save it.'),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _controller,
-                  minLines: 3,
-                  maxLines: 6,
-                  decoration: const InputDecoration(hintText: 'Paste the SMS here'),
-                ),
-                const SizedBox(height: 12),
-                FilledButton(onPressed: _addManually, child: const Text('Add transaction')),
-                if (_manualResult != null) ...[
-                  const SizedBox(height: 12),
-                  Text(_manualResult!, style: const TextStyle(fontWeight: FontWeight.w600)),
-                ],
               ],
             ),
           ),

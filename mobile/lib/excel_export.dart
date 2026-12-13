@@ -31,7 +31,7 @@ Uint8List buildExcel(List<TransactionItem> items) {
       text(item.sender),
       text(item.phone),
       text(item.accountNumber),
-      text(item.category),
+      text(item.userCategory),
       text(item.date),
       text(item.time),
       text(item.rawText),

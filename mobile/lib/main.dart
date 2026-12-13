@@ -9,8 +9,10 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'account_screen.dart';
 import 'auth.dart';
 import 'auth_screen.dart';
+import 'categories.dart';
 import 'cloud_sync.dart';
 import 'excel_export.dart';
+import 'rules.dart';
 import 'screens/accounts_tab.dart';
 import 'screens/dashboard_tab.dart';
 import 'screens/sms_scanner_tab.dart';
@@ -441,7 +443,11 @@ class TransactionItem {
   final String? sender;
   final String? phone;
   final String? accountNumber;
+  /// Set by the parser and never shown: it only decides whether money came in.
   final String category;
+
+  /// The category the user put this in, or null
+  final String? userCategory;
   final String? date;
   final String? time;
   /// Empty if the item was restored from the cloud, which never holds the SMS text.
@@ -464,6 +470,7 @@ class TransactionItem {
     this.phone,
     this.accountNumber,
     required this.category,
+    this.userCategory,
     this.date,
     this.time,
     required this.rawText,
@@ -485,6 +492,7 @@ class TransactionItem {
       phone: json['phone'],
       accountNumber: json['account_number'],
       category: json['category'] ?? 'General',
+      userCategory: json['user_category'],
       date: json['date_str'] ?? json['date'],
       time: json['time_str'] ?? json['time'],
       rawText: json['raw_text'] ?? '',
@@ -509,6 +517,7 @@ class TransactionItem {
       'phone': phone,
       'account_number': accountNumber,
       'category': category,
+      'user_category': userCategory,
       'date_str': date,
       'time_str': time,
       'raw_text': rawText,
@@ -530,17 +539,38 @@ class TransactionItem {
       transactionType.toLowerCase().contains('receive') ||
       transactionType.toLowerCase().contains('credit') ||
       category.toLowerCase() == 'income';
+
+  /// A copy in the category the user chose, or in none if [chosen] is null.
+  TransactionItem withUserCategory(String? chosen) => TransactionItem.fromJson({...toJson(), 'user_category': chosen});
 }
 
 /// Adds [other] to [preferred], newest first. Where both hold the same transaction,
 /// the one in [preferred] is kept. Items in [other] whose SMS is in [rereadTexts] are
 /// dropped, because [preferred] holds a newer reading of that SMS.
+///
+/// With [keepCategories], categories chosen in [other] move to the matching items in
+/// [preferred]. Use it when [preferred] was just read from the inbox, so has no choices yet.
 List<TransactionItem> mergeTransactions(
   List<TransactionItem> preferred,
   List<TransactionItem> other, {
   Set<String> rereadTexts = const {},
+  bool keepCategories = false,
 }) {
-  final merged = {for (final item in preferred) item.dedupeKey: item};
+  final chosen = <String, String>{
+    if (keepCategories)
+      for (final item in other)
+        if (item.userCategory != null) ...{
+          item.dedupeKey: item.userCategory!,
+          if (item.rawText.isNotEmpty) item.rawText.trim(): item.userCategory!,
+        },
+  };
+  final merged = {
+    for (final item in preferred)
+      item.dedupeKey: switch (chosen[item.dedupeKey] ?? chosen[item.rawText.trim()]) {
+        final category? when item.userCategory == null => item.withUserCategory(category),
+        _ => item,
+      },
+  };
   for (final item in other) {
     if (!rereadTexts.contains(item.rawText.trim())) merged.putIfAbsent(item.dedupeKey, () => item);
   }
@@ -563,6 +593,21 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
   String? _categoryFilter;
+  List<String> _savedCategories = [];
+  List<CategoryRule> _rules = [];
+  late final CategoryActions _categoryActions = CategoryActions(
+    names: () => _categoryNames,
+    count: (category) => _transactions.where((tx) => tx.userCategory == category).length,
+    assign: _setCategory,
+    add: _addCategory,
+    delete: _deleteCategory,
+    rules: () => _rules,
+    addRule: _addRule,
+    deleteRule: (rule) {
+      setState(() => _rules = _rules.where((r) => r != rule).toList());
+      SecureStore.saveRules(widget.userId, _rules);
+    },
+  );
   String? _providerFilter;
   List<TransactionItem> _transactions = [];
   bool _isLoading = false;
@@ -587,12 +632,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final mayReadInbox = await _mayReadInbox();
     final granted = mayReadInbox && await NativeSmsService.hasPermission();
     var saved = await SecureStore.loadTransactions(widget.userId);
+    final savedCategories = await SecureStore.loadCategories(widget.userId);
+    final rules = await SecureStore.loadRules(widget.userId);
     if (mayReadInbox) saved = await _moveOldTransactions(saved);
     if (!mounted) return;
 
     setState(() {
       _isSmsPermissionActive = granted;
       _transactions = saved;
+      _savedCategories = savedCategories;
+      _rules = rules;
     });
 
     if (granted && _transactions.isEmpty) {
@@ -727,7 +776,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           extracted,
           _transactions,
           rereadTexts: {for (final msg in rawMessages) ((msg['body'] ?? '') as String).trim()}..remove(''),
+          keepCategories: true,
         );
+        _transactions = applyRules(_transactions, _rules);
         _scanStatus = 'Scan complete! ${_transactions.length} transactions saved.';
       });
 
@@ -801,14 +852,61 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   /// Returns false if the transaction is already in the list.
-  bool _onManualAdded(TransactionItem item) {
-    if (_transactions.any((tx) => tx.dedupeKey == item.dedupeKey)) return false;
-    setState(() {
-      _transactions.insert(0, item);
-    });
+  void _setCategory(TransactionItem item, String? category) {
+    final updated = item.withUserCategory(category);
+    setState(() => _transactions = [for (final tx in _transactions) tx.dedupeKey == item.dedupeKey ? updated : tx]);
     SecureStore.saveTransactions(widget.userId, _transactions);
     _syncToCloud();
-    return true;
+  }
+
+  /// Categories the user made, including any only known from transactions synced from another phone
+  List<String> get _categoryNames => {
+        ..._savedCategories,
+        for (final tx in _transactions)
+          if (tx.userCategory != null) tx.userCategory!,
+      }.toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+  String? _addCategory(String name) {
+    final problem = categoryNameProblem(name, _categoryNames);
+    if (problem != null) return problem;
+    setState(() => _savedCategories = [..._savedCategories, name]);
+    SecureStore.saveCategories(widget.userId, _savedCategories);
+    return null;
+  }
+
+  /// Deletes the category only. Its transactions are kept, with no category.
+  void _deleteCategory(String category) {
+    setState(() {
+      _savedCategories = _savedCategories.where((c) => c != category).toList();
+      _rules = _rules.where((rule) => rule.category != category).toList();
+      _transactions = [
+        for (final tx in _transactions) tx.userCategory == category ? tx.withUserCategory(null) : tx,
+      ];
+      if (_categoryFilter == category) _categoryFilter = null;
+    });
+    SecureStore.saveCategories(widget.userId, _savedCategories);
+    SecureStore.saveRules(widget.userId, _rules);
+    SecureStore.saveTransactions(widget.userId, _transactions);
+    _syncToCloud();
+  }
+
+  int _addRule(CategoryRule rule) {
+    final before = _transactions;
+    setState(() {
+      _rules = [for (final r in _rules) if (r.key != rule.key) r, rule];
+      _transactions = applyRules(_transactions, [rule]);
+    });
+    SecureStore.saveRules(widget.userId, _rules);
+    var moved = 0;
+    for (var i = 0; i < before.length; i++) {
+      if (before[i].userCategory != _transactions[i].userCategory) moved++;
+    }
+    if (moved > 0) {
+      SecureStore.saveTransactions(widget.userId, _transactions);
+      _syncToCloud();
+    }
+    return moved;
   }
 
   void _showTransactions({String? category, String? provider}) => setState(() {
@@ -830,6 +928,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onOpenAccount: _openAccount,
         onSeeAll: _showTransactions,
         onOpenCategory: (category) => _showTransactions(category: category),
+        categoryActions: _categoryActions,
         isLoading: _isLoading,
       ),
       TransactionsTab(
@@ -837,6 +936,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onRefresh: _scanDeviceSms,
         onDownloadExcel: _downloadExcelDocument,
         initialCategory: _categoryFilter,
+        categoryActions: _categoryActions,
         initialProvider: _providerFilter,
       ),
       AccountsTab(
@@ -850,7 +950,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onDownloadExcel: _downloadExcelDocument,
         scanStatus: _scanStatus,
         isLoading: _isLoading,
-        onAdded: _onManualAdded,
         transactionCount: _transactions.length,
       ),
     ];

@@ -265,17 +265,3 @@ class SplitBar extends StatelessWidget {
     );
   }
 }
-
-/// Every category the parser assigns, with its icon and a label short enough for the dashboard
-const categories = <String, (String, IconData)>{
-  'Income': ('Income', Icons.south_west_rounded),
-  'Transfer': ('Transfers', Icons.north_east_rounded),
-  'Bills & Utilities': ('Bills', Icons.receipt_long_outlined),
-  'Shopping': ('Shopping', Icons.shopping_bag_outlined),
-  'Cash Withdrawal': ('Cash', Icons.payments_outlined),
-  'Airtime & Data': ('Airtime', Icons.phone_android_rounded),
-  'Banking': ('Banking', Icons.account_balance_outlined),
-  'General': ('Other', Icons.grid_view_rounded),
-};
-
-IconData categoryIcon(String category) => categories[category]?.$2 ?? Icons.grid_view_rounded;
